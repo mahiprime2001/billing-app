@@ -53,6 +53,7 @@ import {
   ChevronRight,
   ScrollText,
   Download,
+  MonitorSmartphone,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { NotificationBell } from "@/components/notification-bell"
@@ -92,6 +93,7 @@ const menuItems: MenuItem[] = [
   { title: "Damaged Stock", url: "/dashboard/damaged-products", icon: Undo2 },
   { title: "Discounts", url: "/dashboard/discounts", icon: Percent },
   { title: "Logs", url: "/dashboard/logs", icon: ScrollText },
+  { title: "Remote Help", url: "/dashboard/remote", icon: MonitorSmartphone },
   { title: "Settings", url: "/dashboard/settings", icon: Settings },
 ]
 
