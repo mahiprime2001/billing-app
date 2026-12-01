@@ -1,14 +1,15 @@
 "use client"
 
 /**
- * The batch field of the Add / Edit Product dialogs, laid out in the dialog itself (nothing to open first):
- *   an empty text box, and right below it the list of batches.
- * Typing narrows the list to batches whose place OR batch code contains what was typed (every word, any order,
- * capitals ignored). Click a batch to choose it; the chosen one is highlighted and shown above the box.
- * "No batch" and "New Batch" are at the top of the list.
+ * The batch field of the Add / Edit Product dialogs. It looks like the old "Select a batch" box; click it and the
+ * box itself becomes empty to type in, with the full batch list dropping down right below it. Typing narrows the
+ * list to batches whose place OR batch code contains what was typed (every word, any order, capitals ignored).
+ * Click a batch (or Enter on the only match) to fill the box; Escape or clicking elsewhere closes the list.
+ * "No Batch" and "+ New Batch" stay in the list, as before.
  */
-import { useMemo, useState } from "react"
-import { Check, Plus, X } from "lucide-react"
+import { useMemo, useRef, useState } from "react"
+import * as PopoverPrimitive from "@radix-ui/react-popover"
+import { Check, ChevronDown, Plus } from "lucide-react"
 import type { Batch } from "@/lib/types"
 import { matchBatches } from "@/lib/batch-search"
 
@@ -21,74 +22,108 @@ interface Props {
 }
 
 export function BatchPicker({ id, batches, value, onChange, onNewBatch }: Props) {
+  const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
+  const boxRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
   const selected = batches.find((b) => b.id === value)
   const shown = useMemo(() => matchBatches(batches, query), [batches, query])
 
+  const openList = () => {
+    if (!open) {
+      setQuery("")
+      setOpen(true)
+    }
+  }
+  const close = () => {
+    setOpen(false)
+    setQuery("")
+    inputRef.current?.blur()
+  }
+  const pick = (batchId: string) => {
+    onChange(batchId)
+    close()
+  }
+
   return (
-    <div className="space-y-2">
-      {selected ? (
-        <div className="flex items-center justify-between rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-sm">
-          <span className="truncate">
-            <span className="font-medium">{selected.place}</span>
-            <span className="text-muted-foreground"> · {selected.batchNumber}</span>
-          </span>
-          <button type="button" onClick={() => onChange("")} title="Remove the batch"
-                  className="ml-2 rounded p-0.5 text-muted-foreground hover:bg-blue-100 hover:text-foreground">
-            <X className="h-4 w-4" />
-          </button>
+    <PopoverPrimitive.Root open={open} onOpenChange={(o) => (o ? openList() : close())}>
+      <PopoverPrimitive.Anchor asChild>
+        <div
+          ref={boxRef}
+          onClick={() => {
+            openList()
+            inputRef.current?.focus()
+          }}
+          className={`flex h-10 w-full cursor-text items-center rounded-md border border-input bg-background px-3 text-sm
+                      ring-offset-background ${open ? "ring-2 ring-ring ring-offset-2" : ""}`}
+        >
+          <input
+            ref={inputRef}
+            id={id}
+            value={open ? query : selected ? `${selected.place} · ${selected.batchNumber}` : ""}
+            placeholder={open ? "" : value ? "Unknown batch" : "Select a batch"}
+            readOnly={!open}
+            onFocus={openList}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault() // never submit the product form from here
+                if (open && shown.length === 1) pick(shown[0].id)
+                else openList()
+              } else if (e.key === "Escape" && open) {
+                e.preventDefault()
+                e.stopPropagation() // close the list, not the whole dialog
+                close()
+              }
+            }}
+            autoComplete="off"
+            className="h-full w-full cursor-text bg-transparent outline-none placeholder:text-muted-foreground"
+          />
+          <ChevronDown className={`ml-2 h-4 w-4 shrink-0 opacity-50 transition-transform ${open ? "rotate-180" : ""}`} />
         </div>
-      ) : (
-        <div className="text-xs text-muted-foreground">No batch chosen</div>
-      )}
-
-      <input
-        id={id}
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault() // never submit the product form from here
-            if (shown.length === 1) onChange(shown[0].id)
-          }
-        }}
-        autoComplete="off"
-        className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background
-                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-      />
-
-      <div className="max-h-48 overflow-y-auto rounded-md border">
-        {!query && (
-          <div className="flex border-b">
-            <button type="button" onClick={() => onChange("")}
-                    className={`flex flex-1 items-center px-3 py-1.5 text-left text-sm hover:bg-accent ${!value ? "bg-accent" : ""}`}>
-              <Check className={`mr-2 h-4 w-4 ${value ? "opacity-0" : "opacity-100"}`} />
-              No batch
-            </button>
-            <button type="button" onClick={onNewBatch}
-                    className="flex items-center border-l px-3 py-1.5 text-sm text-blue-700 hover:bg-accent">
-              <Plus className="mr-1 h-4 w-4" />
-              New Batch
-            </button>
+      </PopoverPrimitive.Anchor>
+      <PopoverPrimitive.Portal>
+        <PopoverPrimitive.Content
+          align="start"
+          sideOffset={4}
+          onOpenAutoFocus={(e) => e.preventDefault()} // keep typing in the box
+          onInteractOutside={(e) => {
+            if (boxRef.current?.contains(e.target as Node)) e.preventDefault() // a click in the box is not "outside"
+          }}
+          className="z-50 w-[var(--radix-popover-trigger-width)] min-w-[240px] rounded-md border bg-popover p-1
+                     text-popover-foreground shadow-md"
+          style={{ width: boxRef.current?.offsetWidth }}
+        >
+          <div className="max-h-64 overflow-y-auto">
+            {!query && (
+              <button type="button" onClick={() => pick("")}
+                      className="flex w-full items-center rounded-sm py-1.5 pl-8 pr-2 text-left text-sm hover:bg-accent relative">
+                {!value && <Check className="absolute left-2 h-4 w-4" />}
+                No Batch
+              </button>
+            )}
+            {shown.map((b) => (
+              <button key={b.id} type="button" onClick={() => pick(b.id)}
+                      className="relative flex w-full items-center rounded-sm py-1.5 pl-8 pr-2 text-left text-sm hover:bg-accent">
+                {b.id === value && <Check className="absolute left-2 h-4 w-4" />}
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate">{b.place}</span>
+                  <span className="truncate text-xs text-muted-foreground">{b.batchNumber}</span>
+                </span>
+              </button>
+            ))}
+            {query && shown.length === 0 && (
+              <div className="px-2 py-3 text-center text-sm text-muted-foreground">No batch matches “{query}”</div>
+            )}
           </div>
-        )}
-        {shown.map((b) => (
-          <button key={b.id} type="button" onClick={() => onChange(b.id)}
-                  className={`flex w-full items-center px-3 py-1.5 text-left text-sm hover:bg-accent ${b.id === value ? "bg-blue-50" : ""}`}>
-            <Check className={`mr-2 h-4 w-4 shrink-0 text-blue-600 ${b.id === value ? "opacity-100" : "opacity-0"}`} />
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate">{b.place}</span>
-              <span className="truncate text-xs text-muted-foreground">{b.batchNumber}</span>
-            </span>
+          <div className="my-1 h-px bg-border" />
+          <button type="button" onClick={() => { close(); onNewBatch() }}
+                  className="flex w-full items-center rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent">
+            <Plus className="mr-2 h-4 w-4" />
+            New Batch
           </button>
-        ))}
-        {query && shown.length === 0 && (
-          <div className="px-3 py-3 text-center text-sm text-muted-foreground">
-            No batch matches “{query}”.{" "}
-            <button type="button" onClick={onNewBatch} className="text-blue-700 underline">New Batch</button>
-          </div>
-        )}
-      </div>
-    </div>
+        </PopoverPrimitive.Content>
+      </PopoverPrimitive.Portal>
+    </PopoverPrimitive.Root>
   )
 }
