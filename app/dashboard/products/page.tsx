@@ -67,6 +67,7 @@ import PrintDialog from "@/components/PrintDialog";
 import { ScrollToBottomButton } from "@/components/ScrollToBottomButton";
 import { ScrollToTopButton } from "@/components/ScrollToTopButton";
 import { BatchInput } from "@/components/BatchInput";
+import { BatchPicker } from "@/components/BatchPicker";
 import { unifiedPrint } from "@/app/utils/printUtils";
 
 interface AdminUser {
@@ -1946,36 +1947,13 @@ const handleDeleteProduct = async (productId: string) => {
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="batch">Batch (Optional)</Label>
-                    <Select
+                    <BatchPicker
+                      id="batch"
+                      batches={batches}
                       value={formData.batchid || ""}
-                      onValueChange={(value) => {
-                        setFormData({ ...formData, batchid: value === "no-batch-selected" ? "" : value });
-                      }}
-                    >
-                      <SelectTrigger id="batch">
-                        <SelectValue placeholder="Select a batch" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="no-batch-selected">No Batch</SelectItem> {/* Option for no batch */}
-                        {batches.map((batch, index) => (
-                          <SelectItem key={`${batch.id}-${index}`} value={batch.id}>
-                            <div className="flex flex-col">
-                              <span>{batch.place}</span>
-                              <span className="text-xs text-muted-foreground">{batch.batchNumber}</span>
-                            </div>
-                          </SelectItem>
-                        ))}
-                        <Separator className="my-2" />
-                        <Button
-                          variant="ghost"
-                          className="w-full justify-start"
-                          onClick={() => setIsBatchInputOpen(true)}
-                        >
-                          <Plus className="h-4 w-4 mr-2" />
-                          New Batch
-                        </Button>
-                      </SelectContent>
-                    </Select>
+                      onChange={(id) => setFormData({ ...formData, batchid: id })}
+                      onNewBatch={() => setIsBatchInputOpen(true)}
+                    />
                   </div>
                   </div>
                   
@@ -3313,36 +3291,13 @@ return (
                 </div>
                 <div className="space-y-2">
                 <Label htmlFor="edit-batch">Batch (Optional)</Label>
-                <Select
+                <BatchPicker
+                  id="edit-batch"
+                  batches={batches}
                   value={formData.batchid || ""}
-                      onValueChange={(value) => {
-                        setFormData({ ...formData, batchid: value === "no-batch-selected" ? "" : value });
-                      }}
-                >
-                  <SelectTrigger id="edit-batch">
-                    <SelectValue placeholder="Select a batch" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="no-batch-selected">No Batch</SelectItem> {/* Option for no batch */}
-                    {batches.map((batch, index) => (
-                      <SelectItem key={`${batch.id}-${index}`} value={batch.id}>
-                        <div className="flex flex-col">
-                          <span>{batch.place}</span>
-                          <span className="text-xs text-muted-foreground">{batch.batchNumber}</span>
-                        </div>
-                      </SelectItem>
-                    ))}
-                    <Separator className="my-2" />
-                    <Button
-                      variant="ghost"
-                      className="w-full justify-start"
-                      onClick={() => setIsBatchInputOpen(true)}
-                    >
-                      <Plus className="h-4 w-4 mr-2" />
-                      New Batch
-                    </Button>
-                  </SelectContent>
-                </Select>
+                  onChange={(id) => setFormData({ ...formData, batchid: id })}
+                  onNewBatch={() => setIsBatchInputOpen(true)}
+                />
               </div>
             </div>
               {/* Batch Selection for Edit Product (Optional) */}
