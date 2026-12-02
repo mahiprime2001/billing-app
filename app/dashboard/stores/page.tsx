@@ -23,6 +23,7 @@ const isCancelledBill = (bill: any): boolean =>
   CANCELLED_BILL_STATUSES.has(String(bill?.status || '').trim().toLowerCase());
 
 import DashboardLayout from "@/components/dashboard-layout"
+import { StoreConnectDialog } from "@/components/StoreConnectDialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -53,6 +54,7 @@ import {
   Building,
   Info,
   RefreshCw,
+  Monitor,
 } from "lucide-react"
 
 const API = API_BASE
@@ -934,6 +936,7 @@ export default function StoresPage() {
 
   // Store insight modal state
   const [insightOpen, setInsightOpen] = useState(false)
+  const [connectStore, setConnectStore] = useState<{ id: string; name: string } | null>(null)
   const [selectedStore, setSelectedStore] = useState<StoreType | null>(null)
 
   
@@ -1598,6 +1601,19 @@ export default function StoresPage() {
                               size="sm"
                               onClick={(e) => {
                                 e.stopPropagation()
+                                setConnectStore({ id: store.id, name: store.name })
+                              }}
+                              className="bg-green-50 hover:bg-green-100 border-green-200 text-green-700"
+                              title="Connect to this store's billing PC"
+                            >
+                              <Monitor className="h-4 w-4 mr-1" />
+                              Connect
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={(e) => {
+                                e.stopPropagation()
                                 handleDelete(store.id)
                               }}
                               className="text-red-600 hover:text-red-700"
@@ -1628,6 +1644,9 @@ export default function StoresPage() {
             )}
           </CardContent>
         </Card>
+
+        {/* Connect to the store's billing PC (remote help) */}
+        <StoreConnectDialog store={connectStore} onClose={() => setConnectStore(null)} />
 
         {/* Store Insight Modal */}
         <StoreInsightModal
