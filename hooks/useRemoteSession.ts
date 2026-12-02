@@ -26,6 +26,37 @@ export interface RemoteDevice {
 
 export type RemotePhase = "idle" | "asking" | "allowed" | "connecting" | "live" | "ended"
 
+/** What the store PC's tools channel told us (billing app 1.0.230+; older apps have no tools). */
+export interface RemoteTools {
+  screens: { index: number; width: number; height: number; primary: boolean }[]
+  current: number
+  quality: "fast" | "normal" | "sharp"
+  version: string
+}
+
+export interface RemoteChat { from: "admin" | "store" | "system"; text: string; at: number }
+
+export interface RemotePrinter {
+  name: string; default: boolean; offline: boolean; status: number; port: string; driver: string; jobs: number
+}
+
+export interface RemotePcInfo {
+  computer?: string; app_version?: string; os?: string; build?: string; boot?: string; model?: string; user?: string
+  ram_total_kb?: number; ram_free_kb?: number; ips?: string[] | string; screens?: string[]
+  printers?: RemotePrinter[] | RemotePrinter; disks?: { drive: string; size: number; free: number }[] | { drive: string; size: number; free: number }
+  error?: string
+}
+
+export interface RemoteFile { id: string; name: string; size: number; sent: number; state: "sending" | "saved" | "failed"; message?: string; path?: string }
+
+const CHUNK = 16 * 1024
+
+function b64(bytes: Uint8Array): string {
+  let s = ""
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(s)
+}
+
 interface InboxMessage {
   kind: string
   body: { sdp?: string; reason?: string }
@@ -72,6 +103,13 @@ export function useRemoteSession(onChange?: () => void) {
   const stageRef = useRef<HTMLDivElement>(null)
   const pcRef = useRef<RTCPeerConnection | null>(null)
   const channelRef = useRef<RTCDataChannel | null>(null)
+  const toolsRef = useRef<RTCDataChannel | null>(null)
+  const [tools, setTools] = useState<RemoteTools | null>(null)
+  const [chat, setChat] = useState<RemoteChat[]>([])
+  const [info, setInfo] = useState<RemotePcInfo | null>(null)
+  const [infoLoading, setInfoLoading] = useState(false)
+  const [files, setFiles] = useState<RemoteFile[]>([])
+  const [printerNote, setPrinterNote] = useState<string>("")
   const sessionRef = useRef<string | null>(null)
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastMoveRef = useRef(0)
@@ -84,6 +122,10 @@ export function useRemoteSession(onChange?: () => void) {
     if (pollRef.current) clearTimeout(pollRef.current)
     pollRef.current = null
     channelRef.current = null
+    toolsRef.current = null
+    setTools(null)
+    setInfoLoading(false)
+    setFiles((list) => list.map((f) => (f.state === "sending" ? { ...f, state: "failed", message: "the session ended" } : f)))
     pcRef.current?.close()
     pcRef.current = null
     sessionRef.current = null
@@ -137,6 +179,22 @@ export function useRemoteSession(onChange?: () => void) {
     }
     pc.ondatachannel = (e) => {
       if (e.channel.label === "input") channelRef.current = e.channel
+      if (e.channel.label === "tools") {
+        toolsRef.current = e.channel
+        e.channel.onmessage = (m) => {
+          let v: any
+          try { v = JSON.parse(String(m.data)) } catch { return }
+          if (v.t === "hello") setTools({ screens: v.screens || [], current: v.current || 0, quality: v.quality || "normal", version: v.version || "" })
+          else if (v.t === "chat") setChat((l) => [...l.slice(-199), { from: v.from === "store" ? "store" : "system", text: String(v.text || ""), at: Date.now() }])
+          else if (v.t === "info") { setInfo(v.info || {}); setInfoLoading(false) }
+          else if (v.t === "printer") {
+            setPrinterNote(`${v.name}: ${v.ok ? "" : "failed — "}${v.message}`)
+            toolsRef.current?.send(JSON.stringify({ t: "info" }))
+          } else if (v.t === "file") {
+            setFiles((l) => l.map((f) => (f.id === v.id ? { ...f, state: v.ok ? "saved" : "failed", message: v.message, path: v.path, sent: v.ok ? f.size : f.sent } : f)))
+          }
+        }
+      }
     }
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "connected") {
@@ -158,6 +216,10 @@ export function useRemoteSession(onChange?: () => void) {
 
   const connect = useCallback(async (d: RemoteDevice) => {
     if (sessionRef.current) return
+    setChat([])
+    setInfo(null)
+    setFiles([])
+    setPrinterNote("")
     setTarget(d)
     setPhase("asking")
     setNote(`Waiting for the store to press Allow on ${d.name}…`)
@@ -300,7 +362,56 @@ export function useRemoteSession(onChange?: () => void) {
 
   const inSession = phase === "asking" || phase === "allowed" || phase === "connecting" || phase === "live"
 
-  return { target, phase, note, stats, live, inSession, videoRef, stageRef, handlers, connect, endSession, reset }
+  // ------------------------------------------------------------------ the tools
+
+  const tool = (msg: object) => {
+    const ch = toolsRef.current
+    if (ch && ch.readyState === "open") { ch.send(JSON.stringify(msg)); return true }
+    return false
+  }
+
+  const pressKeys = (name: string) => { tool({ t: "keys", name }); stageRef.current?.focus() }
+  const typeText = (text: string) => { if (text) tool({ t: "type", text }); stageRef.current?.focus() }
+  const setQuality = (level: RemoteTools["quality"]) => tool({ t: "quality", level })
+  const setScreen = (index: number) => tool({ t: "screen", index })
+  const askInfo = () => { if (tool({ t: "info" })) { setInfoLoading(true); setPrinterNote("") } }
+  const printer = (action: "test" | "clear" | "default", name: string) => {
+    if (tool({ t: "printer", action, name })) setPrinterNote(`${name}: working…`)
+  }
+  const sendChat = (text: string) => {
+    const t = text.trim()
+    if (t && tool({ t: "chat", text: t })) setChat((l) => [...l.slice(-199), { from: "admin", text: t, at: Date.now() }])
+  }
+  const openFile = (id: string) => tool({ t: "open-file", id })
+
+  const sendFile = async (file: File) => {
+    const ch = toolsRef.current
+    if (!ch || ch.readyState !== "open") return
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    setFiles((l) => [...l, { id, name: file.name, size: file.size, sent: 0, state: "sending" }])
+    const update = (patch: Partial<RemoteFile>) => setFiles((l) => l.map((f) => (f.id === id ? { ...f, ...patch } : f)))
+    try {
+      ch.send(JSON.stringify({ t: "file-start", id, name: file.name, size: file.size }))
+      ch.bufferedAmountLowThreshold = 256 * 1024
+      for (let at = 0; at < file.size; at += CHUNK) {
+        if (ch.readyState !== "open") throw new Error("the session ended")
+        while (ch.bufferedAmount > 1024 * 1024) {
+          await new Promise<void>((r) => { ch.onbufferedamountlow = () => r(); setTimeout(r, 500) })
+        }
+        const part = new Uint8Array(await file.slice(at, at + CHUNK).arrayBuffer())
+        ch.send(JSON.stringify({ t: "file-chunk", id, data: b64(part) }))
+        update({ sent: Math.min(file.size, at + part.length) })
+      }
+      ch.send(JSON.stringify({ t: "file-end", id }))
+    } catch (e) {
+      update({ state: "failed", message: e instanceof Error ? e.message : String(e) })
+    }
+  }
+
+  const toolsApi = { tools, chat, info, infoLoading, files, printerNote, pressKeys, typeText, setQuality, setScreen, askInfo,
+                     printer, sendChat, sendFile, openFile }
+
+  return { target, phase, note, stats, live, inSession, videoRef, stageRef, handlers, connect, endSession, reset, ...toolsApi }
 }
 
 export type RemoteSession = ReturnType<typeof useRemoteSession>
