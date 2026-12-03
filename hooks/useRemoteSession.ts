@@ -110,6 +110,7 @@ export function useRemoteSession(onChange?: () => void) {
   const [infoLoading, setInfoLoading] = useState(false)
   const [files, setFiles] = useState<RemoteFile[]>([])
   const [printerNote, setPrinterNote] = useState<string>("")
+  const [viewOnly, setViewOnly] = useState(false)
   const sessionRef = useRef<string | null>(null)
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastMoveRef = useRef(0)
@@ -220,6 +221,7 @@ export function useRemoteSession(onChange?: () => void) {
     setInfo(null)
     setFiles([])
     setPrinterNote("")
+    setViewOnly(false)
     setTarget(d)
     setPhase("asking")
     setNote(`Waiting for the store to press Allow on ${d.name}…`)
@@ -329,7 +331,7 @@ export function useRemoteSession(onChange?: () => void) {
   }
 
   const live = phase === "live"
-  const handlers: React.HTMLAttributes<HTMLDivElement> = live ? {
+  const handlers: React.HTMLAttributes<HTMLDivElement> = live && !viewOnly ? {
     onMouseMove: (e) => {
       const now = performance.now()
       if (now - lastMoveRef.current < 30) return
@@ -408,7 +410,7 @@ export function useRemoteSession(onChange?: () => void) {
     }
   }
 
-  const toolsApi = { tools, chat, info, infoLoading, files, printerNote, pressKeys, typeText, setQuality, setScreen, askInfo,
+  const toolsApi = { viewOnly, setViewOnly, tools, chat, info, infoLoading, files, printerNote, pressKeys, typeText, setQuality, setScreen, askInfo,
                      printer, sendChat, sendFile, openFile }
 
   return { target, phase, note, stats, live, inSession, videoRef, stageRef, handlers, connect, endSession, reset, ...toolsApi }
