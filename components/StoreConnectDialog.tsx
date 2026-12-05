@@ -16,6 +16,67 @@ export function storePcs(devices: RemoteDevice[], storeId: string): RemoteDevice
   return devices.filter((d) => String(d.store_id || "").trim() === id)
 }
 
+/** Every billing PC, asked every `everyMs` (Stores page: online / offline per store). null until the first answer. */
+export function useRemoteDevices(everyMs = 15000): RemoteDevice[] | null {
+  const [devices, setDevices] = useState<RemoteDevice[] | null>(null)
+  useEffect(() => {
+    let stop = false
+    const load = async () => {
+      try {
+        const d = await remoteApi<{ devices: RemoteDevice[] }>("/api/remote/devices")
+        if (!stop) setDevices(d.devices || [])
+      } catch {
+        // keep the last known list (the admin's own internet may have blinked)
+      }
+    }
+    load()
+    const t = setInterval(() => { if (!document.hidden) load() }, everyMs)
+    return () => { stop = true; clearInterval(t) }
+  }, [everyMs])
+  return devices
+}
+
+export type StorePcStatus = { state: "online" | "offline" | "none"; online: number; total: number; lastSeen: string | null }
+
+/** Online when any of the store's billing PCs is online; otherwise when one was last seen. */
+export function storePcStatus(devices: RemoteDevice[], storeId: string): StorePcStatus {
+  const mine = storePcs(devices, storeId)
+  const online = mine.filter((d) => d.online).length
+  const lastSeen = mine.map((d) => d.last_seen).filter(Boolean).sort().pop() || null
+  return { state: mine.length === 0 ? "none" : online > 0 ? "online" : "offline", online, total: mine.length, lastSeen }
+}
+
+function seenText(iso: string | null): string {
+  if (!iso) return ""
+  const t = new Date(iso)
+  if (Number.isNaN(t.getTime())) return ""
+  const sameDay = t.toDateString() === new Date().toDateString()
+  return t.toLocaleString("en-IN", sameDay ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+}
+
+export function StoreOnlineBadge({ status }: { status: StorePcStatus | null }) {
+  if (!status) return <span className="text-xs text-gray-400">checking…</span>
+  if (status.state === "none") {
+    return <span className="text-xs text-gray-400" title="No billing PC with remote help (1.0.228+) has checked in">no PC yet</span>
+  }
+  if (status.state === "online") {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700 border border-green-200"
+            title={`${status.online} of ${status.total} billing PC(s) online`}>
+        <span className="h-2 w-2 rounded-full bg-green-500" />
+        Online{status.total > 1 ? ` (${status.online}/${status.total})` : ""}
+      </span>
+    )
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 border border-gray-200"
+          title="The billing app is closed, the PC is off, or there is no internet">
+      <span className="h-2 w-2 rounded-full bg-gray-400" />
+      Offline{status.lastSeen ? ` · last seen ${seenText(status.lastSeen)}` : ""}
+    </span>
+  )
+}
+
 export function StoreConnectDialog({ store, onClose }: { store: { id: string; name: string } | null; onClose: () => void }) {
   const s = useRemoteSession()
   const { connect, reset } = s

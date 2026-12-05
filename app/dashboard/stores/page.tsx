@@ -23,7 +23,7 @@ const isCancelledBill = (bill: any): boolean =>
   CANCELLED_BILL_STATUSES.has(String(bill?.status || '').trim().toLowerCase());
 
 import DashboardLayout from "@/components/dashboard-layout"
-import { StoreConnectDialog } from "@/components/StoreConnectDialog"
+import { StoreConnectDialog, StoreOnlineBadge, storePcStatus, useRemoteDevices } from "@/components/StoreConnectDialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -937,6 +937,7 @@ export default function StoresPage() {
   // Store insight modal state
   const [insightOpen, setInsightOpen] = useState(false)
   const [connectStore, setConnectStore] = useState<{ id: string; name: string } | null>(null)
+  const remoteDevices = useRemoteDevices()
   const [selectedStore, setSelectedStore] = useState<StoreType | null>(null)
 
   
@@ -1515,6 +1516,7 @@ export default function StoresPage() {
                               <Building className="h-4 w-4 mr-2 text-blue-600" />
                               {store.name}
                             </div>
+                            <StoreOnlineBadge status={remoteDevices ? storePcStatus(remoteDevices, store.id) : null} />
                             <div className="text-sm text-gray-500 flex items-start">
                               <MapPin className="h-3 w-3 mr-1 mt-0.5 text-gray-400" />
                               <span className="line-clamp-2">{store.address}</span>
@@ -1603,8 +1605,14 @@ export default function StoresPage() {
                                 e.stopPropagation()
                                 setConnectStore({ id: store.id, name: store.name })
                               }}
-                              className="bg-green-50 hover:bg-green-100 border-green-200 text-green-700"
-                              title="Connect to this store's billing PC"
+                              className={remoteDevices && storePcStatus(remoteDevices, store.id).state !== "online"
+                                ? "text-gray-500"
+                                : "bg-green-50 hover:bg-green-100 border-green-200 text-green-700"}
+                              title={!remoteDevices || storePcStatus(remoteDevices, store.id).state === "online"
+                                ? "Connect to this store's billing PC"
+                                : storePcStatus(remoteDevices, store.id).state === "none"
+                                  ? "No billing PC of this store has checked in yet"
+                                  : "The billing PC is offline right now"}
                             >
                               <Monitor className="h-4 w-4 mr-1" />
                               Connect
