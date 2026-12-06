@@ -1,7 +1,9 @@
 {
   "identifier": "main-capability",
   "description": "Main capability for Siri Admin App",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "core:path:default",
@@ -10,6 +12,9 @@
     "log:default",
     "log:allow-log",
     "dialog:default",
-    "updater:default"
+    "updater:default",
+    "core:webview:allow-create-webview-window",
+    "core:window:allow-set-focus",
+    "core:window:allow-unminimize"
   ]
 }

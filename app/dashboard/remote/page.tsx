@@ -1,7 +1,8 @@
 "use client"
 
 /**
- * Remote Help: see and control a store PC's screen, straight from this page (session: hooks/useRemoteSession.ts).
+ * Remote Help: the store PCs, their status and recent sessions. Connect opens the session in a window of its own
+ * (lib/remote-window.ts -> app/remote-session/page.tsx; the session itself: hooks/useRemoteSession.ts).
  *
  * siri-api only introduces the two sides (routes/remote.py there): this page asks for a session, the store's
  * cashier presses Allow, the store PC sends its "offer", this page answers, and from then on the picture and the
@@ -13,8 +14,8 @@ import DashboardLayout from "@/components/dashboard-layout"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { RemoteScreen } from "@/components/RemoteScreen"
-import { remoteApi as api, useRemoteSession, type RemoteDevice as Device } from "@/hooks/useRemoteSession"
+import { remoteApi as api, type RemoteDevice as Device } from "@/hooks/useRemoteSession"
+import { openRemoteWindow } from "@/lib/remote-window"
 import { Ban, Monitor, RefreshCw, ShieldCheck } from "lucide-react"
 
 interface LogRow {
@@ -71,8 +72,13 @@ export default function RemoteHelpPage() {
     return () => clearInterval(t)
   }, [refresh])
 
-  const session = useRemoteSession(refresh)
-  const { connect, inSession, target, phase } = session
+  const connect = async (d: Device) => {
+    try {
+      await openRemoteWindow(d)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
 
   const block = async (d: Device) => {
     if (!d.blocked && !confirm(`Block remote help for ${d.name}? Any open session ends.`)) return
@@ -93,21 +99,13 @@ export default function RemoteHelpPage() {
           <div>
             <h1 className="text-2xl font-bold">Remote Help</h1>
             <p className="text-sm text-muted-foreground">
-              See and control a store computer. The cashier must press Allow; they see a red bar and can end it any time.
+              See and control a store computer in its own window. The cashier presses Allow in a small window on their PC and can disconnect any time.
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={refresh}><RefreshCw className="mr-1 h-4 w-4" />Refresh</Button>
         </div>
 
         {error && <Card><CardContent className="p-4 text-sm text-red-600">{error}</CardContent></Card>}
-
-        {(inSession || phase === "ended") && target && (
-          <Card>
-            <CardContent className="p-4">
-              <RemoteScreen s={session} onClose={session.reset} />
-            </CardContent>
-          </Card>
-        )}
 
         <Card>
           <CardContent className="p-0">
@@ -145,7 +143,7 @@ export default function RemoteHelpPage() {
                         : <span className="text-muted-foreground">offline · {ago(d.last_seen)}</span>}
                     </td>
                     <td className="space-x-2 whitespace-nowrap p-3 text-right">
-                      <Button size="sm" disabled={!d.online || d.blocked || !!d.session || inSession} onClick={() => connect(d)}>
+                      <Button size="sm" disabled={!d.online || d.blocked || !!d.session} onClick={() => connect(d)}>
                         <Monitor className="mr-1 h-4 w-4" />Connect
                       </Button>
                       <Button size="sm" variant="ghost" title={d.blocked ? "Allow remote help again" : "Block remote help"}

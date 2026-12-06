@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import { ask, message } from '@tauri-apps/plugin-dialog';
 import { exit } from '@tauri-apps/plugin-process';
+import { isRemoteWindow } from "@/lib/remote-window";
 
 interface DownloadProgress {
   chunkLength: number;
@@ -21,6 +22,7 @@ export default function Updater() {
   } | null>(null);
 
   useEffect(() => {
+    if (isRemoteWindow()) return; // the main window does updates, not a remote-help window
     const checkForUpdates = async () => {
       // Check if running in Tauri environment
       if (typeof window !== 'undefined' && '__TAURI__' in window) {

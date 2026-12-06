@@ -28,7 +28,8 @@
       "capabilities": [
         "default-capabilities",
         "main-capability",
-        "sql-capability"
+        "sql-capability",
+        "remote-windows"
       ]
     },
     "withGlobalTauri": true

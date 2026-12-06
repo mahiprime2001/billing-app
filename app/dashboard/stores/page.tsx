@@ -23,7 +23,8 @@ const isCancelledBill = (bill: any): boolean =>
   CANCELLED_BILL_STATUSES.has(String(bill?.status || '').trim().toLowerCase());
 
 import DashboardLayout from "@/components/dashboard-layout"
-import { StoreConnectDialog, StoreOnlineBadge, storePcStatus, useRemoteDevices } from "@/components/StoreConnectDialog"
+import { readyPc, StoreConnectDialog, StoreOnlineBadge, storePcStatus, useRemoteDevices } from "@/components/StoreConnectDialog"
+import { openRemoteWindow } from "@/lib/remote-window"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -1603,7 +1604,10 @@ export default function StoresPage() {
                               size="sm"
                               onClick={(e) => {
                                 e.stopPropagation()
-                                setConnectStore({ id: store.id, name: store.name })
+                                // one PC ready: straight to its window; otherwise the small picker says what is there
+                                const pc = readyPc(remoteDevices, store.id)
+                                if (pc) openRemoteWindow(pc).catch(() => setConnectStore({ id: store.id, name: store.name }))
+                                else setConnectStore({ id: store.id, name: store.name })
                               }}
                               className={remoteDevices && storePcStatus(remoteDevices, store.id).state !== "online"
                                 ? "text-gray-500"

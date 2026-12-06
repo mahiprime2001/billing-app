@@ -112,7 +112,7 @@ function ChatPanel({ s }: { s: RemoteSession }) {
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div ref={box} className="min-h-[120px] flex-1 space-y-1 overflow-y-auto rounded border p-2 text-sm">
-        {s.chat.length === 0 && <div className="text-muted-foreground">Messages show on the store PC, under its red bar. The cashier can reply.</div>}
+        {s.chat.length === 0 && <div className="text-muted-foreground">Messages show in the small remote-help window on the store PC. The cashier can reply there.</div>}
         {s.chat.map((m, i) => (
           <div key={i} className={m.from === "admin" ? "ml-auto w-fit max-w-[85%] rounded-lg bg-blue-600 px-2 py-1 text-white"
             : m.from === "store" ? "w-fit max-w-[85%] rounded-lg bg-muted px-2 py-1" : "text-center text-xs text-muted-foreground"}>
@@ -288,6 +288,20 @@ export function RemoteScreen({ s, onClose, fill = false }: { s: RemoteSession; o
                  className={original ? "block max-w-none" : "h-full w-full object-contain"}
                  style={original && v?.videoWidth ? { width: v.videoWidth, height: v.videoHeight } : undefined} />
         </div>
+
+        {/* no picture yet / any more: say what is happening, in the middle of the frame */}
+        {!live && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center text-white/85">
+            {inSession ? <Loader2 className="h-8 w-8 animate-spin" /> : <PhoneOff className="h-8 w-8 text-white/60" />}
+            <div className="text-lg font-semibold">
+              {phase === "asking" ? "Waiting for the cashier to press Allow"
+                : phase === "allowed" || phase === "connecting" ? "Allowed — connecting to the screen…"
+                : phase === "ended" ? "Session ended" : ""}
+            </div>
+            {phase === "asking" && <div className="max-w-md text-sm text-white/60">A small window has opened on the store PC with Allow and Deny.</div>}
+            {phase === "ended" && note && <div className="max-w-md text-sm text-white/60">{note}</div>}
+          </div>
+        )}
 
         {/* the floating toolbar, top middle */}
         {live && (

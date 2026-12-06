@@ -152,15 +152,19 @@ export function useRemoteSession(onChange?: () => void) {
     const leave = () => {
       const sid = sessionRef.current
       if (!sid) return
+      sessionRef.current = null // say it once, whichever event comes first
       fetch(`${API_BASE}/api/remote/sessions/${sid}/send`, {
         method: "POST", keepalive: true,
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ kind: "end", body: { reason: "the admin closed the page" } }),
       }).catch(() => {})
     }
+    // pagehide too: closing a remote-help window does not always fire beforeunload
     window.addEventListener("beforeunload", leave)
+    window.addEventListener("pagehide", leave)
     return () => {
       window.removeEventListener("beforeunload", leave)
+      window.removeEventListener("pagehide", leave)
       leave()
       sessionRef.current = null
       pcRef.current?.close()

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { WifiOff } from "lucide-react"
 import { API_BASE } from "@/lib/api-base"
+import { isRemoteWindow } from "@/lib/remote-window";
 
 const PING_INTERVAL_MS = 10_000
 
@@ -24,6 +25,7 @@ export default function OfflineGate() {
   const [offline, setOffline] = useState(false)
 
   useEffect(() => {
+    if (isRemoteWindow()) return // the remote-help window shows its own connection state
     let cancelled = false
 
     const ping = async () => {

@@ -1,0 +1,14 @@
+{
+  "identifier": "remote-windows",
+  "description": "Remote-help windows, one per store PC (lib/remote-window.ts, app/remote-session/page.tsx)",
+  "windows": [
+    "remote-*"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "core:window:allow-set-focus",
+    "core:window:allow-set-title",
+    "core:window:allow-destroy"
+  ]
+}

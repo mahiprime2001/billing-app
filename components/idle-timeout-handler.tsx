@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import { isRemoteWindow } from "@/lib/remote-window";
 
 const IdleTimeoutHandler = ({ timeoutInMinutes = 120 }) => {
   const router = useRouter();
@@ -17,6 +18,7 @@ const IdleTimeoutHandler = ({ timeoutInMinutes = 120 }) => {
   }, [handleLogout, timeoutInMinutes]);
 
   useEffect(() => {
+    if (isRemoteWindow()) return; // a remote-help window is not logged out on its own
     const events = ['mousemove', 'keydown', 'click', 'scroll'];
 
     const reset = () => resetTimeout();

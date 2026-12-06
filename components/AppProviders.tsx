@@ -8,6 +8,7 @@ import Updater from "@/components/Updater";
 import { API_BASE } from "@/lib/api-base";
 import { LOGIN_SUCCESS_EVENT } from "@/lib/auth-events";
 import { runInitialSync } from "@/lib/initial-sync";
+import { isRemoteWindow } from "@/lib/remote-window";
 
 // Module-level guard (not a ref) so window.fetch only ever gets patched
 // once, even if this component remounts -- double-patching would stack
@@ -117,6 +118,7 @@ export default function AppProviders({
     // shell). Without this guard, invoke("get_exe_dir") throws "Cannot read
     // properties of undefined (reading 'invoke')" on every such load.
     if (!("__TAURI__" in window)) return;
+    if (isRemoteWindow()) return; // the main window syncs; a remote-help window must not start a second sync
     if (localStorage.getItem("adminLoggedIn") === "true") {
       runInitialSyncOnce("mount");
     }
@@ -134,6 +136,7 @@ export default function AppProviders({
   const BACKEND_URL = API_BASE;
 
   useEffect(() => {
+    if (isRemoteWindow()) return; // the main window's heartbeat covers the app
     const pollInterval = 5000; // Poll every 5 seconds
     // Internet round-trips (Android -> VPS) need more headroom than localhost,
     // especially while large responses are downloading in parallel.
