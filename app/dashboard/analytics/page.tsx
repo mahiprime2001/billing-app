@@ -8,7 +8,7 @@ import { useRouter } from 'next/navigation'
 import { differenceInCalendarDays, endOfDay, format, startOfDay, subDays } from 'date-fns'
 import { formatDisplayDate, formatDisplayDateTime } from '@/app/utils/formatDate'
 import AttendanceEmployees from '@/components/attendance-employees'
-import { supabase } from '@/lib/supabase-browser'
+import { attendanceApi, attendanceDataPath } from '@/lib/attendance-api'
 import {
   buildAttendanceReport,
   type AttendanceEmployee,
@@ -2942,31 +2942,18 @@ export default function AnalyticsPage() {
     try {
       const fromKey = format(dateWindows.currentStart, 'yyyy-MM-dd')
       const toKey = format(dateWindows.currentEnd, 'yyyy-MM-dd')
-      const allExpStores = exportStore === 'all'
-      let empQuery = supabase
-        .from('attendance_employees')
-        .select('id, store_id, name, status, created_at, is_roaming')
-        .order('name', { ascending: true })
-      if (!allExpStores) empQuery = empQuery.or(`store_id.eq.${exportStore},is_roaming.eq.true`)
-      let recQuery = supabase
-        .from('attendance_records')
-        .select('employee_id, type, ts')
-        .gte('ts', `${fromKey}T00:00:00`)
-        .lte('ts', `${toKey}T23:59:59`)
-        .order('ts', { ascending: true })
-        .limit(100000)
-      if (!allExpStores) recQuery = recQuery.eq('store_id', exportStore)
-      const [empRes, recRes] = await Promise.all([empQuery, recQuery])
-      if (empRes.error) throw empRes.error
-      if (recRes.error) throw recRes.error
+      // Through siri-api: staff (roaming included for one store) and every scan in the dates.
+      const attendance = await attendanceApi<{ employees: AttendanceEmployee[]; records: AttendanceRecord[] }>(
+        attendanceDataPath(exportStore, fromKey, toKey),
+      )
 
       const storeNames: Record<string, string> = {}
       stores.forEach((s) => {
         storeNames[s.id] = s.name
       })
       const { summary, matrix } = buildAttendanceReport({
-        employees: (empRes.data ?? []) as AttendanceEmployee[],
-        records: (recRes.data ?? []) as AttendanceRecord[],
+        employees: attendance.employees,
+        records: attendance.records,
         from: fromKey,
         to: toKey,
         today: format(new Date(), 'yyyy-MM-dd'),

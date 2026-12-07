@@ -1,9 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { format, parseISO, subDays } from "date-fns"
-import { supabase } from "@/lib/supabase-browser"
-import { API_BASE } from "@/lib/api-base"
+import { attendanceApi, attendanceDataPath } from "@/lib/attendance-api"
 import { buildAttendanceReport } from "@/lib/attendance-report"
 import { readCache, writeCache } from "@/lib/api-cache"
 import { useBackgroundPoll } from "@/hooks/useBackgroundPoll"
@@ -271,19 +270,15 @@ export default function AttendanceEmployees({
   const singleDay = fromKey === toKey
   const rangeIncludesToday = fromKey <= todayKey() && todayKey() <= toKey
 
-  // ---- data ----
+  // ---- data (all through siri-api; the browser has no database key) ----
   useEffect(() => {
     const loadStores = async () => {
-      const { data, error: err } = await supabase
-        .from("stores")
-        .select("id, name, status")
-        .order("name", { ascending: true })
-      if (err) {
-        setError(err.message)
-        return
+      try {
+        const { stores: list } = await attendanceApi<{ stores: AttendanceStore[] }>("/stores")
+        setStores(list)
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Failed to load stores")
       }
-      const list = (data ?? []) as AttendanceStore[]
-      setStores(list)
     }
     loadStores()
   }, [])
@@ -293,13 +288,11 @@ export default function AttendanceEmployees({
     setError(null)
     // Read-only offline cache -- viewing only. Adding/editing employees,
     // re-enrolling, toggling status, and device management all still
-    // require a live connection (see components/attendance-employees.tsx's
-    // write calls below, none of which go through this cache).
+    // require a live connection (none of the write calls below go through this cache).
     const cacheKey = `attendance:${storeId}:${fromKey}:${toKey}`
 
-    // Instant paint from cache (if any) while the Supabase query below is
-    // in flight, so switching stores/dates doesn't sit on a blank spinner
-    // -- the query result overwrites this moments later either way.
+    // Instant paint from cache (if any) while siri-api answers, so switching
+    // stores/dates doesn't sit on a blank spinner.
     let paintedFromCache = false
     const cached0 = await readCache<{ employees: AttendanceEmployeeRow[]; records: AttendanceRecord[] }>(cacheKey)
     if (cached0) {
@@ -310,29 +303,11 @@ export default function AttendanceEmployees({
       setLoading(true)
     }
     try {
-      // Roaming employees (e.g. an auditor) show up at every store they
-      // can actually mark attendance at, not just their home store.
-      // "All stores" skips the store filters entirely.
-      let empQuery = supabase
-        .from("attendance_employees")
-        .select("id, store_id, name, status, enroll_status, photo_url, created_at, is_roaming")
-        .order("name", { ascending: true })
-      if (!allStores) empQuery = empQuery.or(`store_id.eq.${storeId},is_roaming.eq.true`)
-      let recQuery = supabase
-        .from("attendance_records")
-        .select("id, employee_id, type, ts, match_score, photo_url")
-        .gte("ts", `${fromKey}T00:00:00`)
-        .lte("ts", `${toKey}T23:59:59`)
-        .order("ts", { ascending: true })
-        // Supabase caps a response at 1000 rows by default; all stores for a
-        // month is well past that.
-        .limit(100000)
-      if (!allStores) recQuery = recQuery.eq("store_id", storeId)
-      const [empRes, recRes] = await Promise.all([empQuery, recQuery])
-      if (empRes.error) throw empRes.error
-      if (recRes.error) throw recRes.error
-      const employeesData = (empRes.data ?? []) as AttendanceEmployeeRow[]
-      const recordsData = (recRes.data ?? []) as AttendanceRecord[]
+      // Roaming employees (e.g. an auditor) come back for every store; "all" skips the store filter.
+      const { employees: employeesData, records: recordsData } = await attendanceApi<{
+        employees: AttendanceEmployeeRow[]
+        records: AttendanceRecord[]
+      }>(attendanceDataPath(allStores ? "all" : storeId, fromKey, toKey))
       setEmployees(employeesData)
       setRecords(recordsData)
       setIsOfflineFallback(false)
@@ -340,8 +315,6 @@ export default function AttendanceEmployees({
     } catch (e) {
       console.error("Error loading attendance data, trying cache:", e)
       if (paintedFromCache) {
-        // Already showing the cached snapshot -- just flag it stale rather
-        // than re-fetching cache we already have and painted.
         setIsOfflineFallback(true)
       } else {
         const cached = await readCache<{ employees: AttendanceEmployeeRow[]; records: AttendanceRecord[] }>(cacheKey)
@@ -357,49 +330,12 @@ export default function AttendanceEmployees({
       setLoading(false)
     }
   }, [storeId, allStores, fromKey, toKey])
-  useBackgroundPoll(() => loadData(), 60_000, Boolean(storeId))
+  // New scans show up within 20 seconds (this used to be a live database feed).
+  useBackgroundPoll(() => loadData(), 20_000, Boolean(storeId))
 
   useEffect(() => {
     loadData()
   }, [loadData])
-
-  // ---- live updates (Supabase Realtime, no polling) ----
-  // The subscription only needs to resubscribe when the store changes, but
-  // it must always call the *current* loadData (bound to the current date
-  // filters) — a ref keeps that current without retriggering the effect.
-  const loadDataRef = useRef(loadData)
-  useEffect(() => {
-    loadDataRef.current = loadData
-  }, [loadData])
-
-  useEffect(() => {
-    if (!storeId) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    // Collapses a burst of rapid-fire events (e.g. a phone that was offline
-    // dumping many queued records at once) into a single reload.
-    const debouncedReload = () => {
-      clearTimeout(timer)
-      timer = setTimeout(() => loadDataRef.current(), 600)
-    }
-    const storeScope = allStores ? {} : { filter: `store_id=eq.${storeId}` }
-    const channel = supabase
-      .channel(`attendance-store-${storeId}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "attendance_records", ...storeScope },
-        debouncedReload
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "attendance_employees", ...storeScope },
-        debouncedReload
-      )
-      .subscribe()
-    return () => {
-      clearTimeout(timer)
-      supabase.removeChannel(channel)
-    }
-  }, [storeId, allStores])
 
   // ---- employee management ----
 
@@ -409,13 +345,7 @@ export default function AttendanceEmployees({
     setAdding(true)
     setError(null)
     try {
-      const { error: err } = await supabase.from("attendance_employees").insert({
-        store_id: storeId,
-        name,
-        status: "active",
-        enroll_status: "pending",
-      })
-      if (err) throw err
+      await attendanceApi("/employees", { method: "POST", body: { store_id: storeId, name } })
       setAddName("")
       setAddOpen(false)
       await loadData()
@@ -426,6 +356,15 @@ export default function AttendanceEmployees({
     }
   }
 
+  const changeEmployee = async (emp: AttendanceEmployeeRow, change: Record<string, unknown>) => {
+    try {
+      await attendanceApi(`/employees/${encodeURIComponent(emp.id)}`, { method: "PATCH", body: change })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to update employee")
+    }
+    await loadData()
+  }
+
   const reEnroll = async (emp: AttendanceEmployeeRow) => {
     if (
       !confirm(
@@ -433,12 +372,7 @@ export default function AttendanceEmployees({
       )
     )
       return
-    const { error: err } = await supabase
-      .from("attendance_employees")
-      .update({ enroll_status: "pending", face_embeddings: null })
-      .eq("id", emp.id)
-    if (err) setError(err.message)
-    await loadData()
+    await changeEmployee(emp, { re_enroll: true })
   }
 
   const toggleRoaming = async (emp: AttendanceEmployeeRow) => {
@@ -450,14 +384,11 @@ export default function AttendanceEmployees({
       )
     )
       return
-    const { error: err } = await supabase
-      .from("attendance_employees")
-      .update({ is_roaming: next })
-      .eq("id", emp.id)
-    if (err) setError(err.message)
-    await loadData()
+    await changeEmployee(emp, { is_roaming: next })
   }
 
+  // Disabling someone who is still in also closes their open session on the server (shop time),
+  // so they aren't left "Still in" for good.
   const toggleEmployee = async (emp: AttendanceEmployeeRow) => {
     const next = emp.status === "active" ? "disabled" : "active"
     if (
@@ -465,39 +396,7 @@ export default function AttendanceEmployees({
       !confirm(`Disable ${emp.name}? Their face will stop marking attendance.`)
     )
       return
-    const { error: err } = await supabase
-      .from("attendance_employees")
-      .update({ status: next })
-      .eq("id", emp.id)
-    if (err) setError(err.message)
-    else if (next === "disabled") await autoCloseOpenSession(emp)
-    await loadData()
-  }
-
-  /** Disabling blocks the kiosk from ever letting them post the matching
-   * OUT, so a mid-shift disable would otherwise leave them "Still in"
-   * forever and trip up the next scan after re-enabling (the app would ask
-   * them to confirm leaving instead of starting a fresh IN). Closing the
-   * session right here keeps history honest and re-enabling clean. */
-  const autoCloseOpenSession = async (emp: AttendanceEmployeeRow) => {
-    const todayStart = `${todayKey()}T00:00:00`
-    const { data } = await supabase
-      .from("attendance_records")
-      .select("id, type, store_id")
-      .eq("employee_id", emp.id)
-      .gte("ts", todayStart)
-      .order("ts", { ascending: false })
-      .limit(1)
-    const last = data?.[0] as { type: string; store_id: string } | undefined
-    if (!last || last.type !== "in") return
-    await supabase.from("attendance_records").insert({
-      id: crypto.randomUUID(),
-      employee_id: emp.id,
-      store_id: last.store_id,
-      device_id: null,
-      type: "out",
-      ts: new Date().toISOString(),
-    })
+    await changeEmployee(emp, { status: next })
   }
 
   const deleteEmployee = async (emp: AttendanceEmployeeRow) => {
@@ -508,16 +407,7 @@ export default function AttendanceEmployees({
     )
       return
     try {
-      const { error: e1 } = await supabase
-        .from("attendance_records")
-        .delete()
-        .eq("employee_id", emp.id)
-      if (e1) throw e1
-      const { error: e2 } = await supabase
-        .from("attendance_employees")
-        .delete()
-        .eq("id", emp.id)
-      if (e2) throw e2
+      await attendanceApi(`/employees/${encodeURIComponent(emp.id)}`, { method: "DELETE" })
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to delete employee")
     }
@@ -530,12 +420,8 @@ export default function AttendanceEmployees({
   const loadDevices = useCallback(async () => {
     setLoadingDevices(true)
     try {
-      const { data, error: err } = await supabase
-        .from("attendance_devices")
-        .select("id, store_id, name, activation_code, status, device_info, last_seen, app_version")
-        .order("created_at", { ascending: false })
-      if (err) throw err
-      setDevices((data ?? []) as AttendanceDevice[])
+      const { devices: list } = await attendanceApi<{ devices: AttendanceDevice[] }>("/devices")
+      setDevices(list)
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load devices")
     } finally {
@@ -547,61 +433,15 @@ export default function AttendanceEmployees({
     if (devicesOpen) loadDevices()
   }, [devicesOpen, loadDevices])
 
-  const loadDevicesRef = useRef(loadDevices)
-  useEffect(() => {
-    loadDevicesRef.current = loadDevices
-  }, [loadDevices])
-
-  useEffect(() => {
-    if (!devicesOpen) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const debouncedReload = () => {
-      clearTimeout(timer)
-      timer = setTimeout(() => loadDevicesRef.current(), 600)
-    }
-    const channel = supabase
-      .channel("attendance-devices-all")
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "attendance_devices",
-        },
-        debouncedReload
-      )
-      .subscribe()
-    return () => {
-      clearTimeout(timer)
-      supabase.removeChannel(channel)
-    }
-  }, [devicesOpen])
-
-  // Keep "Online" honest while the dialog stays open (a phone stops being online with no database change).
-  const [, setTick] = useState(0)
-  useEffect(() => {
-    if (!devicesOpen) return
-    const t = setInterval(() => setTick((n) => n + 1), 30_000)
-    return () => clearInterval(t)
-  }, [devicesOpen])
-
-  const genCode = (): string => {
-    // Simple 6-digit code — quick to type on a phone's numpad.
-    return String(Math.floor(100000 + Math.random() * 900000))
-  }
+  // While the dialog is open, refresh every 15 s: a phone that just paired shows up,
+  // and "Online" stays honest (a phone stops being online with no change anyone makes).
+  useBackgroundPoll(() => loadDevices(), 15_000, devicesOpen)
 
   const createDevice = async (forStoreId: string) => {
     if (!forStoreId) return
     setCreatingDevice(forStoreId)
     try {
-      const storeName = stores.find((s) => s.id === forStoreId)?.name ?? "Shop"
-      const { error: err } = await supabase.from("attendance_devices").insert({
-        store_id: forStoreId,
-        name: `${storeName} phone`,
-        activation_code: genCode(),
-        status: "unclaimed",
-      })
-      if (err) throw err
+      await attendanceApi("/devices", { method: "POST", body: { store_id: forStoreId } })
       await loadDevices()
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create device")
@@ -617,16 +457,7 @@ export default function AttendanceEmployees({
         : "Remove this phone? The app on it resets and can be added again with a new code. Attendance history stays."
     if (!confirm(msg)) return
     try {
-      const { error: e1 } = await supabase
-        .from("attendance_records")
-        .update({ device_id: null })
-        .eq("device_id", d.id)
-      if (e1) throw e1
-      const { error: e2 } = await supabase
-        .from("attendance_devices")
-        .delete()
-        .eq("id", d.id)
-      if (e2) throw e2
+      await attendanceApi(`/devices/${encodeURIComponent(d.id)}`, { method: "DELETE" })
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to remove device")
     }
@@ -634,7 +465,7 @@ export default function AttendanceEmployees({
   }
 
   // Pair a phone again: the same phone row gets a fresh 6-digit code and goes back to "Waiting".
-  // Its old login (if it has one) is cancelled first, so the old app stops working at once and the
+  // siri-api cancels its old login first, so the old app stops working at once and the
   // phone shows the code screen. Attendance already recorded stays.
   const repairDevice = async (d: AttendanceDevice) => {
     if (
@@ -644,21 +475,7 @@ export default function AttendanceEmployees({
     )
       return
     try {
-      // A phone paired the old way has no login to cancel (the server answers 404): that is fine.
-      await fetch(`${API_BASE}/api/attendance/admin/devices/${encodeURIComponent(d.id)}/revoke`, {
-        method: "POST",
-      }).catch(() => undefined)
-      const { error: err } = await supabase
-        .from("attendance_devices")
-        .update({
-          status: "unclaimed",
-          activation_code: genCode(),
-          device_info: null,
-          activated_at: null,
-          created_at: new Date().toISOString(),
-        })
-        .eq("id", d.id)
-      if (err) throw err
+      await attendanceApi(`/devices/${encodeURIComponent(d.id)}/repair`, { method: "POST" })
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to start pairing again")
     }
