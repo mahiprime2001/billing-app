@@ -1,6 +1,6 @@
 // Bills for Analytics without downloading every bill every minute.
 //
-// The first time (and every 6 hours, on the Refresh button, or when something looks off) the whole list is
+// The first time (and once a day, on the Refresh button, or when something looks off) the whole list is
 // fetched. After that siri-api is asked only "what changed since <cursor>?" (GET /api/bills?since=...), which
 // is usually a few bills. Changed bills replace the copy held here by id. siri-api also sends the bill count:
 // if ours differs after merging (a bill was deleted, or a change slipped past), the whole list is fetched again.
@@ -24,7 +24,7 @@ interface State {
 }
 
 const SAVED_KEY = "bills-sync:v1"
-const FULL_EVERY_MS = 6 * 60 * 60 * 1000
+const FULL_EVERY_MS = 24 * 60 * 60 * 1000   // the count check catches deletes in between
 const EVERYTHING = "2000-01-01T00:00:00"
 const RETRY_PAUSES_MS = [1000, 3000]
 

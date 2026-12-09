@@ -366,6 +366,9 @@ const getEffectiveBillTotal = (bill: Bill): number => {
 // Whole catalog via /api/products/page (stable order), retrying each page.
 // Throws if a page keeps failing or the count doesn't match the server's total,
 // so the caller never mistakes a partial list for the full catalog.
+const SLOW_DATA_EVERY_MS = 10 * 60 * 1000
+let slowLoadedAt = 0
+
 const fetchAllProductPages = async (): Promise<any[]> => {
   const token = typeof window !== 'undefined' ? localStorage.getItem('adminToken') : null
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
@@ -897,6 +900,11 @@ export default function AnalyticsPage() {
     // from the network in the background, independently. staleBy collapses
     // per-endpoint staleness into one isOfflineFallback flag.
     const staleBy = withResolvers(setIsOfflineFallback)
+    // Stores, products, batches and orders change slowly and are heavy (products ~17 pages, orders ~2 MB):
+    // the minute's background refresh skips them unless 10 minutes have passed. Opening the page or the
+    // Refresh button always loads them.
+    const slowDue = !isBackground || Date.now() - slowLoadedAt >= SLOW_DATA_EVERY_MS
+    if (slowDue) slowLoadedAt = Date.now()
     try {
       await Promise.all([
         // Bills: only what changed since the last ask (lib/bills-sync.ts), not every bill every minute.
@@ -921,7 +929,7 @@ export default function AnalyticsPage() {
           }
           markLoaded('bills')
         })(),
-        fetchWithBackgroundRefresh<any>("/api/stores", (r) => {
+        slowDue && fetchWithBackgroundRefresh<any>("/api/stores", (r) => {
           setStores(normalizeStores(Array.isArray(r.data) ? r.data : []))
           staleBy.set("stores", r.source === "cache")
           if (r.source !== 'cache') markLoaded('stores')
@@ -929,7 +937,7 @@ export default function AnalyticsPage() {
         // /api/products has been returning a truncated catalog (cost prices for the
         // missing products count as 0, inflating profit), so read it page by page
         // and only fall back to the single-shot endpoint if paging fails.
-        fetchAllProductPages()
+        slowDue && fetchAllProductPages()
           .then((all) => {
             setProducts(normalizeProducts(all))
             staleBy.set("products", false)
@@ -948,14 +956,14 @@ export default function AnalyticsPage() {
           staleBy.set("returns", r.source === "cache")
           if (r.source !== 'cache') markLoaded('returns')
         }, () => { staleBy.set("returns", true); markLoaded('returns') }),
-        fetchWithBackgroundRefresh<any>("/api/batches", (r) => {
+        slowDue && fetchWithBackgroundRefresh<any>("/api/batches", (r) => {
           setBatches(normalizeBatches(Array.isArray(r.data) ? r.data : []))
           staleBy.set("batches", r.source === "cache")
           if (r.source !== 'cache') markLoaded('batches')
         }, () => { staleBy.set("batches", true); markLoaded('batches') }).catch(() => {}),
         // Same path the Orders page uses, so the shared freshness cache serves
         // whichever page loads second. Non-fatal: the other tabs don't need it.
-        fetchWithBackgroundRefresh<any>("/api/orders?storeId=all&limit=1000", (r) => {
+        slowDue && fetchWithBackgroundRefresh<any>("/api/orders?storeId=all&limit=1000", (r) => {
           setOrders(Array.isArray(r.data) ? r.data : [])
           staleBy.set("orders", r.source === "cache")
           if (r.source !== 'cache') markLoaded('orders')
