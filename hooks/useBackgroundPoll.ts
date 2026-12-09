@@ -14,8 +14,10 @@ export function useBackgroundPoll(fn: () => void | Promise<void>, intervalMs = 6
     if (!enabled) return
     let cancelled = false
     let inFlight = false
+    const hidden = () => typeof document !== "undefined" && document.hidden
     const tick = async () => {
-      if (cancelled || inFlight) return
+      // minimized / another tab: no downloads; caught up the moment it is shown again
+      if (cancelled || inFlight || hidden()) return
       inFlight = true
       try {
         await fnRef.current()
@@ -24,9 +26,17 @@ export function useBackgroundPoll(fn: () => void | Promise<void>, intervalMs = 6
       }
     }
     const id = setInterval(tick, intervalMs)
+    let hiddenSince = 0
+    const onVisibility = () => {
+      if (hidden()) { hiddenSince = Date.now(); return }
+      if (hiddenSince && Date.now() - hiddenSince >= intervalMs) void tick()
+      hiddenSince = 0
+    }
+    document.addEventListener("visibilitychange", onVisibility)
     return () => {
       cancelled = true
       clearInterval(id)
+      document.removeEventListener("visibilitychange", onVisibility)
     }
   }, [intervalMs, enabled])
 }

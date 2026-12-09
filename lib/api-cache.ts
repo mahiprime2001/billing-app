@@ -57,7 +57,10 @@ export function setFreshCache<T>(key: string, data: T): void {
  * stale data -- e.g. after saving a store, invalidate "/api/stores" so the
  * edit is visible immediately rather than for up to 45s. */
 export function invalidateFreshCache(key: string): void {
-  freshCache.delete(key);
+  // kept as "too old" rather than deleted: the page still shows it, so the refetch must not repaint the
+  // saved copy (and flash "no connection") first
+  const entry = freshCache.get(key);
+  if (entry) entry.ts = 0;
 }
 
 async function authedFetchOnce(path: string): Promise<Response> {
@@ -167,7 +170,11 @@ export async function fetchWithBackgroundRefresh<T>(
     return;
   }
 
-  const cached = await readCache<T>(path);
+  // A background refresh of data this session already got live (it is on screen now): don't repaint it
+  // from the saved copy first. That repaint told the page "showing last sync -- no connection" for the
+  // whole download, every minute on Analytics (bills are ~1.7 MB), though nothing had failed.
+  const shownLive = freshCache.has(path);
+  const cached = shownLive ? null : await readCache<T>(path);
   if (cached) {
     onData({ data: cached.data, source: "cache", cachedAt: cached.cachedAt });
   }
@@ -180,7 +187,8 @@ export async function fetchWithBackgroundRefresh<T>(
     setFreshCache(path, data);
     onData({ data, source: "network" });
   } catch (err) {
-    if (!cached) throw err;
+    // the page still shows the last live data (or the saved copy): only now is it really "no connection"
+    if (!cached && !shownLive) throw err;
     onStale?.(err);
   }
 }
