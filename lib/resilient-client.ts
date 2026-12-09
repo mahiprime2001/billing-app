@@ -375,7 +375,9 @@ export interface LocalBillMirror {
 const RECENT_BILLS_PAGE_CAP = 10;
 const RECENT_BILLS_PAGE_SIZE = 200;
 
-export async function pullRecentBills(): Promise<"network" | "cache"> {
+// maxPages: the minute's background refresh asks only for the newest page (new bills land there); the
+// deeper pass runs at login and every 10 minutes (lib/periodic-refresh.ts). Rows are only ever upserted.
+export async function pullRecentBills(maxPages: number = RECENT_BILLS_PAGE_CAP): Promise<"network" | "cache"> {
   await initializeSchema();
   try {
     const db = await getDb();
@@ -383,7 +385,7 @@ export async function pullRecentBills(): Promise<"network" | "cache"> {
     let page = 1;
     let requestSucceeded = false;
 
-    while (page <= RECENT_BILLS_PAGE_CAP) {
+    while (page <= Math.min(maxPages, RECENT_BILLS_PAGE_CAP)) {
       const response = await authedFetch(
         `/api/bills?paginate=1&page=${page}&pageSize=${RECENT_BILLS_PAGE_SIZE}&details=1`
       );
