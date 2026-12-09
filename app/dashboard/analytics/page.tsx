@@ -2,6 +2,7 @@
 
 import { API_BASE } from "@/lib/api-base"
 import { fetchWithBackgroundRefresh, invalidateFreshCache, withResolvers } from "@/lib/api-cache"
+import { fetchAllBillsNext, savedBills, syncBills } from "@/lib/bills-sync"
 import { useBackgroundPoll } from "@/hooks/useBackgroundPoll"
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -898,15 +899,28 @@ export default function AnalyticsPage() {
     const staleBy = withResolvers(setIsOfflineFallback)
     try {
       await Promise.all([
-        fetchWithBackgroundRefresh<any>("/api/bills", (r) => {
-          const normalized = normalizeBills(Array.isArray(r.data) ? r.data : [])
-          // Sales metrics use only non-cancelled bills; cancelled bills are
-          // tracked separately so they can be surfaced without inflating revenue.
-          setBills(normalized.filter((bill) => !isCancelledBill(bill)))
-          setCancelledBills(normalized.filter((bill) => isCancelledBill(bill)))
-          staleBy.set("bills", r.source === "cache")
-          if (r.source !== 'cache') markLoaded('bills')
-        }, () => { staleBy.set("bills", true); markLoaded('bills') }),
+        // Bills: only what changed since the last ask (lib/bills-sync.ts), not every bill every minute.
+        (async () => {
+          const show = (raw: any[]) => {
+            const normalized = normalizeBills(raw)
+            // Sales metrics use only non-cancelled bills; cancelled bills are
+            // tracked separately so they can be surfaced without inflating revenue.
+            setBills(normalized.filter((bill) => !isCancelledBill(bill)))
+            setCancelledBills(normalized.filter((bill) => isCancelledBill(bill)))
+          }
+          if (!isBackground) {
+            const saved = await savedBills()
+            if (saved) show(saved.bills)        // the copy on this device, at once
+          }
+          try {
+            const r = await syncBills()
+            if (r.changed || !isBackground) show(r.bills)
+            staleBy.set("bills", false)
+          } catch {
+            staleBy.set("bills", true)          // only a real failure says "no connection"
+          }
+          markLoaded('bills')
+        })(),
         fetchWithBackgroundRefresh<any>("/api/stores", (r) => {
           setStores(normalizeStores(Array.isArray(r.data) ? r.data : []))
           staleBy.set("stores", r.source === "cache")
@@ -966,8 +980,8 @@ export default function AnalyticsPage() {
   // A manual refresh should really refetch. Without this, fetchWithBackgroundRefresh
   // hands back the in-page copy fetched under 45s ago and the button appears to do nothing.
   const refreshNow = useCallback(() => {
+    fetchAllBillsNext()
     ;[
-      '/api/bills',
       '/api/stores',
       '/api/products',
       '/api/returns',
