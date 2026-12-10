@@ -3,9 +3,11 @@
 // Android has no Tauri updater. Each release on GitHub also carries the Android app
 // (SiriAdmin_<version>_android.apk, built and signed by .github/workflows/release.yml). This asks GitHub for the
 // latest release when the app opens, whenever it comes back to the front, every 30 minutes, and when someone taps
-// "Check for Updates" (requestAndroidUpdateCheck). If it is newer than this app, a banner offers to install it:
-// "Install" hands the APK's link to the tablet's browser, which downloads it; opening the download starts
-// Android's installer. The APK is signed with the same release key every time, so it installs over this one.
+// "Check for Updates" (requestAndroidUpdateCheck). If it is newer than this app, a banner offers to install it.
+// "Update" downloads it inside the app (window.SiriApkUpdater, src-tauri/gen/android/.../ApkUpdater.kt) with a
+// progress bar, then Android's installer opens: one tap on Install. (Builds before v0.8.34 have no
+// SiriApkUpdater; there the link goes to the browser instead.) The APK is signed with the same release key
+// every time, so it installs over this one.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isAndroid } from '@/lib/api-base';
 
@@ -13,6 +15,23 @@ const LATEST_RELEASE = 'https://api.github.com/repos/mahiprime2001/billing-app/r
 const CHECK_EVERY_MS = 30 * 60 * 1000;
 const APK_SUFFIX = '_android.apk';
 const CHECK_EVENT = 'siri:check-android-update';
+
+/** The Android side of the in-app update (ApkUpdater.kt); missing in builds before v0.8.34. */
+interface NativeUpdater {
+  start(url: string): boolean;
+  progress(): string;
+  install(): string;
+}
+type Download =
+  | { step: 'downloading'; percent: number | null }
+  | { step: 'installing' }
+  | { step: 'permission' }
+  | { step: 'failed'; error: string };
+
+function nativeUpdater(): NativeUpdater | null {
+  const n = (window as unknown as { SiriApkUpdater?: NativeUpdater }).SiriApkUpdater;
+  return n && typeof n.start === 'function' ? n : null;
+}
 
 interface Offer {
   version: string;
@@ -63,7 +82,11 @@ export default function AndroidUpdateBanner() {
   const [banner, setBanner] = useState<Banner | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
+  const [download, setDownload] = useState<Download | null>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const progressTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => () => { if (progressTimer.current) clearInterval(progressTimer.current); }, []);
 
   // asked = the button was tapped, so every outcome is shown; on the automatic checks only an update is
   const check = useCallback(async (asked: boolean) => {
@@ -126,7 +149,7 @@ export default function AndroidUpdateBanner() {
   }
 
   const { offer } = banner;
-  const install = async () => {
+  const inBrowser = async () => {
     setOpening(true);
     try {
       const { openUrl } = await import('@tauri-apps/plugin-opener');
@@ -136,12 +159,91 @@ export default function AndroidUpdateBanner() {
     }
   };
 
+  const watchDownload = (n: NativeUpdater) => {
+    if (progressTimer.current) clearInterval(progressTimer.current);
+    progressTimer.current = setInterval(() => {
+      let p: { state?: string; done?: number; total?: number; error?: string } = {};
+      try { p = JSON.parse(n.progress()); } catch { /* keep the last step */ }
+      if (p.state === 'downloading') {
+        const total = Number(p.total);
+        setDownload({ step: 'downloading', percent: total > 0 ? Math.floor((Number(p.done) / total) * 100) : null });
+      } else if (p.state === 'ready') {
+        if (progressTimer.current) clearInterval(progressTimer.current);
+        setDownload({ step: 'installing' }); // the app opened Android's installer (or the allow screen)
+      } else if (p.state === 'failed') {
+        if (progressTimer.current) clearInterval(progressTimer.current);
+        setDownload({ step: 'failed', error: p.error || 'download failed' });
+      }
+    }, 500);
+  };
+
+  const update = () => {
+    const n = nativeUpdater();
+    if (!n) { void inBrowser(); return; }
+    if (!n.start(offer.url)) { void inBrowser(); return; }
+    setDownload({ step: 'downloading', percent: null });
+    watchDownload(n);
+  };
+
+  const installAgain = () => {
+    const n = nativeUpdater();
+    if (!n) return;
+    const answer = n.install();
+    if (answer === 'permission') setDownload({ step: 'permission' });
+    else if (answer === 'missing') update();
+    else setDownload({ step: 'installing' });
+  };
+
+  if (download) {
+    const text =
+      download.step === 'downloading'
+        ? `Downloading v${offer.version}…${download.percent !== null ? ` ${download.percent}%` : ''}`
+        : download.step === 'installing'
+          ? 'Tap Install on the Android screen. Closed it? Tap Install here.'
+          : download.step === 'permission'
+            ? 'Turn on "Allow from this source" for Siri Admin, come back, then tap Install.'
+            : `Update didn't download (${download.error}). Check the internet and try again.`;
+    return (
+      <div role="status" className={`${bar} border-blue-200 bg-blue-50 text-blue-900`}>
+        <span className="flex-1">
+          <strong>Update v{offer.version}</strong>
+          <span className="block text-xs text-blue-800">{text}</span>
+          {download.step === 'downloading' && (
+            <span className="mt-1 block h-1.5 w-full overflow-hidden rounded bg-blue-100">
+              <span
+                className="block h-full bg-blue-600 transition-all"
+                style={{ width: `${download.percent ?? 5}%` }}
+              />
+            </span>
+          )}
+        </span>
+        {download.step === 'failed' && (
+          <>
+            <button type="button" onClick={() => setDownload(null)} className="rounded-md px-3 py-2 text-blue-800 hover:bg-blue-100">
+              Later
+            </button>
+            <button type="button" onClick={update} className="rounded-md bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700">
+              Try again
+            </button>
+          </>
+        )}
+        {(download.step === 'installing' || download.step === 'permission') && (
+          <button type="button" onClick={installAgain} className="rounded-md bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700">
+            Install
+          </button>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div role="status" className={`${bar} border-blue-200 bg-blue-50 text-blue-900`}>
       <span className="flex-1">
         <strong>Update available: v{offer.version}</strong>
         <span className="block text-xs text-blue-800">
-          Tap Install, then open the download and tap Install again.
+          {nativeUpdater()
+            ? 'Tap Update: it downloads here, then tap Install on the Android screen.'
+            : 'Tap Install, then open the download and tap Install again.'}
         </span>
       </span>
       <button
@@ -153,11 +255,11 @@ export default function AndroidUpdateBanner() {
       </button>
       <button
         type="button"
-        onClick={() => void install()}
+        onClick={update}
         disabled={opening}
         className="rounded-md bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-60"
       >
-        {opening ? 'Opening…' : 'Install'}
+        {opening ? 'Opening…' : nativeUpdater() ? 'Update' : 'Install'}
       </button>
     </div>
   );

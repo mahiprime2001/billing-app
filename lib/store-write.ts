@@ -20,7 +20,8 @@ export interface StoreWriteInput {
   phone?: string;
   storecode: string;
   status?: string;
-  gstRegistrationId: string;
+  /** null = GST "None": the store's bills print no GSTIN. */
+  gstRegistrationId: string | null;
 }
 
 export interface StoreWriteResult {
@@ -34,8 +35,8 @@ export async function createStoreOffline(input: StoreWriteInput): Promise<StoreW
     if (!input.name || !input.storecode) {
       return { success: false, error: "Store name and store code are required" };
     }
-    if (!input.gstRegistrationId) {
-      return { success: false, error: "GST registration is required" };
+    if (input.gstRegistrationId === undefined || input.gstRegistrationId === "") {
+      return { success: false, error: "Choose a GST registration, or None" };
     }
     const db = await getDb();
     const storeId = `LOCAL-STORE-${crypto.randomUUID()}`;
@@ -84,7 +85,7 @@ export async function updateStoreOffline(
     const phone = input.phone ?? existing.phone ?? null;
     const storecode = input.storecode ?? existing.storecode;
     const status = input.status ?? existing.status;
-    const gstRegistrationId = input.gstRegistrationId ?? existing.gst_registration_id ?? null;
+    const gstRegistrationId = input.gstRegistrationId !== undefined ? input.gstRegistrationId : (existing.gst_registration_id ?? null);
 
     await db.execute(
       `UPDATE stores SET name = $1, address = $2, phone = $3, storecode = $4, status = $5, gst_registration_id = $6, updatedat = $7, sync_status = 'pending' WHERE id = $8`,

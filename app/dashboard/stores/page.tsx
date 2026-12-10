@@ -18,6 +18,8 @@ const normalizeStoreId = (id: string | undefined | null): string | undefined | n
 };
 
 // Cancelled/voided bills must not count toward revenue, sales amount or bill counts.
+/** The store form's "None" GST choice (saved as null: the store's bills print no GSTIN). */
+const NO_GST = "none";
 const CANCELLED_BILL_STATUSES = new Set(['cancelled', 'canceled', 'void', 'voided']);
 const isCancelledBill = (bill: any): boolean =>
   CANCELLED_BILL_STATUSES.has(String(bill?.status || '').trim().toLowerCase());
@@ -1074,7 +1076,7 @@ export default function StoresPage() {
       return
     }
     if (!formData.gstRegistrationId) {
-      alert("Please select a GST registration for this store")
+      alert("Please choose this store's GST registration, or None")
       return
     }
 
@@ -1084,7 +1086,7 @@ export default function StoresPage() {
       phone: formData.phone,
       storecode: formData.storecode.trim().toUpperCase(),
       status: formData.status,
-      gstRegistrationId: formData.gstRegistrationId,
+      gstRegistrationId: formData.gstRegistrationId === NO_GST ? null : formData.gstRegistrationId,
     }
 
     try {
@@ -1155,7 +1157,8 @@ export default function StoresPage() {
       phone: store.phone,
       storecode: store.storecode || "",
       status: store.status,
-      gstRegistrationId: store.gstRegistrationId || "",
+      // a store saved with GST "None" opens on None; one whose GST id didn't load has to be chosen again
+      gstRegistrationId: store.gstRegistrationId || (store.gstin ? "" : NO_GST),
     })
     setIsDialogOpen(true)
   }
@@ -1250,13 +1253,28 @@ export default function StoresPage() {
     setInsightOpen(true)
   }
 
-  const filteredStores = stores.filter((store) => {
-    const searchTermLower = searchTerm.toLowerCase();
-    return (
-      store.name?.toLowerCase().includes(searchTermLower) ||
-      store.address?.toLowerCase().includes(searchTermLower)
-    );
-  })
+  // Working stores first: billing PC online, then offline (most recently seen first), then no PC yet;
+  // inactive stores last. Same group -> by name.
+  const storeRank = (store: StoreType) => {
+    if (store.status !== "active") return 4
+    if (!remoteDevices) return 0
+    const pc = storePcStatus(remoteDevices, store.id)
+    return pc.state === "online" ? 1 : pc.state === "offline" ? 2 : 3
+  }
+  const lastSeenOf = (store: StoreType) =>
+    (remoteDevices && storePcStatus(remoteDevices, store.id).lastSeen) || ""
+  const filteredStores = stores
+    .filter((store) => {
+      const searchTermLower = searchTerm.toLowerCase();
+      return (
+        store.name?.toLowerCase().includes(searchTermLower) ||
+        store.address?.toLowerCase().includes(searchTermLower)
+      );
+    })
+    .sort((a, b) =>
+      storeRank(a) - storeRank(b) ||
+      lastSeenOf(b).localeCompare(lastSeenOf(a)) ||
+      (a.name || "").localeCompare(b.name || ""))
 
   // billsSummary (/api/bills/summary) already excludes cancelled bills
   // server-side -- no client-side filtering needed like the old full-list
@@ -1353,12 +1371,13 @@ export default function StoresPage() {
                         <SelectValue
                           placeholder={
                             gstRegistrations.length === 0
-                              ? "No GST registrations — add one in Settings first"
-                              : "Select a GST registration"
+                              ? "None, or add a GST registration in Settings first"
+                              : "Select a GST registration, or None"
                           }
                         />
                       </SelectTrigger>
                       <SelectContent>
+                        <SelectItem value={NO_GST}>None (no GSTIN on bills)</SelectItem>
                         {gstRegistrations.map((reg) => (
                           <SelectItem key={reg.id} value={reg.id}>
                             {reg.gst_number} — {reg.state}
@@ -1367,7 +1386,7 @@ export default function StoresPage() {
                       </SelectContent>
                     </Select>
                     <p className="text-xs text-muted-foreground">
-                      The GST printed on this store&apos;s invoices.
+                      The GSTIN printed at the top of this store&apos;s bills. None = no GSTIN on the bill.
                     </p>
                   </div>
                   <div className="space-y-2">

@@ -19,7 +19,7 @@ const IdleTimeoutHandler = ({ timeoutInMinutes = 120 }) => {
 
   useEffect(() => {
     if (isRemoteWindow()) return; // a remote-help window is not logged out on its own
-    const events = ['mousemove', 'keydown', 'click', 'scroll'];
+    const events = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart', 'pointerdown']; // touch: the tablet
 
     const reset = () => resetTimeout();
 

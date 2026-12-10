@@ -10,6 +10,7 @@ import { API_BASE } from "@/lib/api-base";
 import { LOGIN_SUCCESS_EVENT } from "@/lib/auth-events";
 import { runInitialSync } from "@/lib/initial-sync";
 import { isRemoteWindow } from "@/lib/remote-window";
+import { useSessionRefresh } from "@/lib/session-refresh";
 
 // Module-level guard (not a ref) so window.fetch only ever gets patched
 // once, even if this component remounts -- double-patching would stack
@@ -83,6 +84,8 @@ export default function AppProviders({
   // below) can fire a fetch -- installAuthenticatedFetch's own guard makes
   // this safe to call on every render.
   installAuthenticatedFetch();
+  // a working admin is not sent back to the login page when the 2-hour login token runs out
+  useSessionRefresh();
 
   const [backendStatus, setBackendStatus] = useState<'online' | 'offline' | 'checking'>('checking');
   // Consecutive failed heartbeats. Only flips the UI to "offline" after
