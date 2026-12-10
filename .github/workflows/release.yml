@@ -293,6 +293,9 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # the default also asks for the retired "tools" package, which no longer exists (sdkmanager fails)
+          packages: platform-tools
 
       - name: Install Android NDK
         run: |
@@ -320,6 +323,9 @@ jobs:
           if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then echo "ANDROID_KEYSTORE_BASE64 secret missing"; exit 1; fi
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/siri-admin-release.jks"
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/siri-admin-release.jks" >> "$GITHUB_ENV"
+
+      - name: Make the Gradle wrapper runnable
+        run: chmod +x src-tauri/gen/android/gradlew
 
       - name: Build the APK (32-bit for the Fire tablet + 64-bit for newer devices)
         env:
