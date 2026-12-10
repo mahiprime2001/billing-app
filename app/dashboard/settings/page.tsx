@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { API_BASE } from "@/lib/api-base"
+import { isAndroidApp, requestAndroidUpdateCheck } from "@/components/AndroidUpdateBanner"
 
 interface SystemSettings {
   companyName: string
@@ -363,6 +364,11 @@ export default function SettingsPage() {
 
   // Handle check for updates button click - FIXED VERSION
   const handleCheckForUpdates = async () => {
+    if (isAndroidApp()) {
+      // the desktop updater commands don't exist on Android; the banner checks GitHub and shows the answer
+      requestAndroidUpdateCheck();
+      return;
+    }
     console.log('Button clicked, isCheckingUpdate:', isCheckingUpdate);
     
     // Prevent multiple clicks while checking

@@ -58,6 +58,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { NotificationBell } from "@/components/notification-bell"
 import { invoke } from "@tauri-apps/api/core"
+import { isAndroidApp, requestAndroidUpdateCheck } from "@/components/AndroidUpdateBanner"
 
 interface AdminUser {
   name: string
@@ -168,6 +169,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }
 
   const handleCheckForUpdates = async () => {
+    if (isAndroidApp()) {
+      // the desktop updater commands don't exist on Android; the banner checks GitHub and shows the answer
+      requestAndroidUpdateCheck()
+      return
+    }
     if (isCheckingUpdate) return
     setIsCheckingUpdate(true)
     try {
