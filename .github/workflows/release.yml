@@ -270,3 +270,77 @@ jobs:
               gh release upload $tag $asset --clobber --repo $env:GITHUB_REPOSITORY
             }
           }
+
+  # The Android app (admin tablet), signed with the Siri Admin release key (GitHub secrets ANDROID_*; the key itself
+  # is kept in D:/privatekeys/admin-android on the build PC). Attached to the same release as
+  # SiriAdmin_<version>_android.apk; the app's update banner (components/AndroidUpdateBanner.tsx) looks for it.
+  build-and-release-android:
+    name: Build & Release Android
+    needs: prepare-environment
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code (latest main)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK
+        run: |
+          sdkmanager --install "ndk;28.2.13676358"
+          echo "NDK_HOME=$ANDROID_SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Setup Rust (Android targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-linux-androideabi,aarch64-linux-android
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unpack the signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then echo "ANDROID_KEYSTORE_BASE64 secret missing"; exit 1; fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/siri-admin-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/siri-admin-release.jks" >> "$GITHUB_ENV"
+
+      - name: Build the APK (32-bit for the Fire tablet + 64-bit for newer devices)
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: npx tauri android build --apk --target armv7 aarch64
+
+      - name: Check the signature and attach to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          version="${{ needs.prepare-environment.outputs.version }}"
+          tag="v$version"
+          src=$(ls src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk | head -1)
+          out="SiriAdmin_${version}_android.apk"
+          cp "$src" "$out"
+          apksigner=$(ls "$ANDROID_SDK_ROOT"/build-tools/*/apksigner | tail -1)
+          "$apksigner" verify --print-certs "$out" | grep -q "CN=Siri Admin" || { echo "APK is not signed with the Siri Admin key"; exit 1; }
+          # the Windows job may be creating the same release right now: create it if missing, else just upload
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$tag" --title "Siri Admin App $tag" --notes "" --repo "$GITHUB_REPOSITORY" \
+            || sleep 20
+          gh release upload "$tag" "$out" --clobber --repo "$GITHUB_REPOSITORY"

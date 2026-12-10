@@ -24,6 +24,8 @@ log = "0.4"
 tauri = { version = "=2.10.2", features = ["devtools"] }
 tauri-plugin-updater = { version = "2.0.0", features = ["rustls-tls"] }
 tauri-plugin-dialog = "2.5.0"
+# Opens a link in the device browser (the Android app's "Install update" banner downloads the new APK there)
+tauri-plugin-opener = "2"
 uuid = { version = "1.0", features = ["v4", "fast-rng", "macro-diagnostics"] }
 tokio = { version = "1.x", features = ["full"] }
 regex = "1.11.2"

@@ -4,6 +4,8 @@ pub fn run() {
   let _ = rustls::crypto::ring::default_provider().install_default();
 
   tauri::Builder::default()
+    // the "Install update" banner hands the new APK's link to the browser (Android has no Tauri updater)
+    .plugin(tauri_plugin_opener::init())
     .setup(|app| {
       if cfg!(debug_assertions) {
         app.handle().plugin(

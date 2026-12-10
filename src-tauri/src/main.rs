@@ -538,6 +538,7 @@ fn get_exe_dir() -> Result<String, String> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_opener::init())
         // Desktop-only local SQLite (registered here, in main.rs, not
         // lib.rs -- Android is a deliberate, frozen "VPS-only, no offline
         // mode" decision, so it has no reason to get this plugin).

@@ -13,8 +13,22 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// Release builds are signed with the Siri Admin release key when these are set (GitHub secrets in CI; locally
+// the key lives in D:/privatekeys/admin-android). Every update must use the same key, or Android refuses it.
+val releaseKeystore = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() && file(it).exists() }
+
 android {
     compileSdk = 36
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("siriRelease") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
+    }
     namespace = "com.siriadmin.dev"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
@@ -37,6 +51,7 @@ android {
             }
         }
         getByName("release") {
+            if (releaseKeystore != null) signingConfig = signingConfigs.getByName("siriRelease")
             isMinifyEnabled = true
             proguardFiles(
                 *fileTree(".") { include("**/*.pro") }

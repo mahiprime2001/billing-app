@@ -5,6 +5,7 @@ import IdleTimeoutHandler from "@/components/idle-timeout-handler";
 import OfflineBanner from "@/components/OfflineBanner";
 import ServerErrorHandler from "@/components/server-error-handler";
 import Updater from "@/components/Updater";
+import AndroidUpdateBanner from "@/components/AndroidUpdateBanner";
 import { API_BASE } from "@/lib/api-base";
 import { LOGIN_SUCCESS_EVENT } from "@/lib/auth-events";
 import { runInitialSync } from "@/lib/initial-sync";
@@ -251,6 +252,7 @@ export default function AppProviders({
   return (
     <>
       <Updater />
+      <AndroidUpdateBanner />
       <IdleTimeoutHandler />
       <ServerErrorHandler>
         {backendStatus === 'offline' && <OfflineBanner />}
