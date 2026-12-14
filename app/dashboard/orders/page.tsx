@@ -3,8 +3,10 @@
 import { API_BASE } from "@/lib/api-base"
 import { fetchWithBackgroundRefresh } from "@/lib/api-cache"
 import { useBackgroundPoll } from "@/hooks/useBackgroundPoll"
+import { loadDraft, saveDraft, deleteDraft } from "@/lib/order-drafts"
+import { mergeEditDraft } from "@/lib/order-edit-merge"
 import type React from "react"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 
 import DashboardLayout from "@/components/dashboard-layout"
@@ -113,6 +115,9 @@ type TransferOrderDetails = {
   status?: string
   items: TransferOrderItem[]
 }
+
+/** An order edit in progress, kept so closing the app or a shutdown does not lose it (lib/order-drafts.ts). */
+const editDraftKey = (orderId: string) => `edit-order:${orderId}`
 
 type EditOrderItem = {
   id?: string
@@ -325,6 +330,10 @@ export default function OrdersPage() {
   const [editAvailableProducts, setEditAvailableProducts] = useState<AssignedProduct[]>([])
   const [editProductSearch, setEditProductSearch] = useState("")
   const [editSaving, setEditSaving] = useState(false)
+  // the order as loaded from the server (JSON): while the edit matches it there is nothing unsaved to keep
+  const editServerJsonRef = useRef<string>("")
+  const editDraftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const editBaseIdsRef = useRef<string[]>([])
 
   // Order details dialog
   const [selectedOrder, setSelectedOrder] = useState<TransferOrder | null>(null)
@@ -690,16 +699,49 @@ export default function OrdersPage() {
         }
       }
 
+      let items = normalized
+      const draft = await loadDraft<{ items?: EditOrderItem[]; baseIds?: string[] }>(editDraftKey(order.id))
+      if (Array.isArray(draft?.items) && draft.items.length > 0) {
+        items = mergeEditDraft(normalized, draft.items, Array.isArray(draft.baseIds) ? draft.baseIds : undefined)
+      }
+      editBaseIdsRef.current = normalized.map((r) => r.id).filter((id): id is string => Boolean(id))
+      editServerJsonRef.current = JSON.stringify(normalized)
+      const restored = JSON.stringify(items) !== editServerJsonRef.current
+
       setEditOrder(order)
-      setEditItems(normalized)
+      setEditItems(items)
       setEditAvailableProducts(availableProducts)
       setEditProductSearch("")
       setEditDialogOpen(true)
+      if (restored) {
+        setTimeout(() => alert("Your unsaved changes to this order were brought back. Press Save to keep them, or Cancel to drop them."), 300)
+      }
     } catch (error: any) {
       alert(error?.message || "Unable to open edit dialog")
     } finally {
       setEditingOrderId(null)
     }
+  }
+
+  useEffect(() => {
+    if (!editDialogOpen || !editOrder) return
+    const key = editDraftKey(editOrder.id)
+    const json = JSON.stringify(editItems)
+    if (editDraftTimerRef.current) clearTimeout(editDraftTimerRef.current)
+    editDraftTimerRef.current = setTimeout(() => {
+      editDraftTimerRef.current = null
+      if (json === editServerJsonRef.current) void deleteDraft(key)
+      else void saveDraft(key, { items: editItems, baseIds: editBaseIdsRef.current, savedAt: new Date().toISOString() })
+    }, 300)
+  }, [editDialogOpen, editOrder, editItems])
+
+  /** Saved or cancelled: the kept copy of this edit is no longer needed. */
+  const discardEditDraft = (orderId?: string | null) => {
+    if (editDraftTimerRef.current) {
+      clearTimeout(editDraftTimerRef.current)
+      editDraftTimerRef.current = null
+    }
+    if (orderId) void deleteDraft(editDraftKey(orderId))
   }
 
   const updateEditItemQty = (rowKey: string, value: number) => {
@@ -805,6 +847,7 @@ export default function OrdersPage() {
         throw new Error(payload?.error || "Failed to save order")
       }
 
+      discardEditDraft(editOrder.id)
       setEditDialogOpen(false)
       setEditOrder(null)
       setEditItems([])
@@ -1573,6 +1616,7 @@ export default function OrdersPage() {
           onOpenChange={(open) => {
             setEditDialogOpen(open)
             if (!open) {
+              discardEditDraft(editOrder?.id)
               setEditOrder(null)
               setEditItems([])
               setEditAvailableProducts([])
@@ -1828,6 +1872,7 @@ export default function OrdersPage() {
                 <Button
                   variant="outline"
                   onClick={() => {
+                    discardEditDraft(editOrder?.id)
                     setEditDialogOpen(false)
                     setEditOrder(null)
                     setEditItems([])

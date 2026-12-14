@@ -27,6 +27,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Search, Package, Plus, Minus, X, CheckCircle2, AlertTriangle, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { loadDraft, saveDraft, deleteDraft } from "@/lib/order-drafts"
 
 const API = API_BASE
 
@@ -69,6 +70,8 @@ type PendingDraftOrder = {
 type AssignmentAutosave = {
   selected: Record<string, boolean>
   quantityMap: Record<string, number>
+  scanOrder?: string[]
+  activeDraftId?: string
   updatedAt: string
 }
 
@@ -145,18 +148,31 @@ export default function ProductAssignmentDialog({ storeId, storeName, trigger, o
   const [pendingOrders, setPendingOrders] = useState<PendingDraftOrder[]>([])
   const [activeDraftId, setActiveDraftId] = useState<string>("")
   const selectedListRef = useRef<HTMLDivElement>(null)
+  // Kept in the app's SQLite file (tablet: local storage), see lib/order-drafts.ts. The old localStorage keys are
+  // taken over once so nothing saved before this change is lost.
   const storageKey = `store-assignment-pending-orders:${storeId}`
   const autosaveKey = `store-assignment-autosave:${storeId}`
+  const pendingDraftKey = `assign-pending:${storeId}`
+  const autosaveDraftKey = `assign-autosave:${storeId}`
+  // Saving the work in progress starts only after it has been loaded back, so an empty dialog never overwrites it.
+  const autosaveLoadedRef = useRef(false)
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const clearAutosave = () => {
-    localStorage.removeItem(autosaveKey)
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current)
+      autosaveTimerRef.current = null
+    }
+    void deleteDraft(autosaveDraftKey)
   }
 
   useEffect(() => {
     if (open) {
+      autosaveLoadedRef.current = false
       fetchProducts()
-      setPendingOrders(readPendingOrders())
+      void readPendingOrders().then(setPendingOrders)
     } else {
+      autosaveLoadedRef.current = false
       setSelected({})
       setQuantityMap({})
       setScanOrder([])
@@ -165,28 +181,20 @@ export default function ProductAssignmentDialog({ storeId, storeName, trigger, o
     }
   }, [open])
 
-  const readPendingOrders = (): PendingDraftOrder[] => {
-    try {
-      const raw = localStorage.getItem(storageKey)
-      if (!raw) return []
-      const parsed = JSON.parse(raw)
-      if (!Array.isArray(parsed)) return []
-      return parsed.filter((row: PendingDraftOrder) => row?.status === "pending")
-    } catch {
-      return []
-    }
+  const readPendingOrders = async (): Promise<PendingDraftOrder[]> => {
+    const parsed = await loadDraft<PendingDraftOrder[]>(pendingDraftKey, storageKey)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((row: PendingDraftOrder) => row?.status === "pending")
   }
 
   const persistPendingOrders = (orders: PendingDraftOrder[]) => {
     setPendingOrders(orders)
-    localStorage.setItem(storageKey, JSON.stringify(orders))
+    void saveDraft(pendingDraftKey, orders)
   }
 
-  const applyAutosave = (productList: AssignedProduct[]) => {
+  const applyAutosave = async (productList: AssignedProduct[]) => {
     try {
-      const raw = localStorage.getItem(autosaveKey)
-      if (!raw) return
-      const parsed: AssignmentAutosave = JSON.parse(raw)
+      const parsed = await loadDraft<AssignmentAutosave>(autosaveDraftKey, autosaveKey)
       if (!parsed || typeof parsed !== "object") return
 
       const ids = new Set(productList.map((p) => p.id || p.barcode))
@@ -207,8 +215,13 @@ export default function ProductAssignmentDialog({ storeId, storeName, trigger, o
 
       setSelected(nextSelected)
       setQuantityMap(nextQuantityMap)
+      const order = Array.isArray(parsed.scanOrder) ? parsed.scanOrder.filter((k) => nextSelected[k]) : []
+      setScanOrder([...order, ...Object.keys(nextSelected).filter((k) => !order.includes(k))])
+      if (typeof parsed.activeDraftId === "string") setActiveDraftId(parsed.activeDraftId)
     } catch {
       // Ignore malformed cache payload
+    } finally {
+      autosaveLoadedRef.current = true
     }
   }
 
@@ -223,14 +236,20 @@ export default function ProductAssignmentDialog({ storeId, storeName, trigger, o
   }
 
   useEffect(() => {
-    if (!open) return
+    if (!open || !autosaveLoadedRef.current) return
     const payload: AssignmentAutosave = {
       selected,
       quantityMap,
+      scanOrder,
+      activeDraftId,
       updatedAt: new Date().toISOString(),
     }
-    localStorage.setItem(autosaveKey, JSON.stringify(payload))
-  }, [open, selected, quantityMap, autosaveKey])
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current)
+    autosaveTimerRef.current = setTimeout(() => {
+      autosaveTimerRef.current = null
+      void saveDraft(autosaveDraftKey, payload)
+    }, 300)
+  }, [open, selected, quantityMap, scanOrder, activeDraftId, autosaveDraftKey])
 
   const buildAssignmentsFromSelection = () => {
     const selectedProducts = products.filter(p => selected[p.id || p.barcode])
@@ -315,7 +334,7 @@ export default function ProductAssignmentDialog({ storeId, storeName, trigger, o
         const data = await res.json()
         const availableOnly = (Array.isArray(data) ? data : []).map((p) => normalizeProductStocks(p as AssignedProduct))
         setProducts(availableOnly)
-        applyAutosave(availableOnly)
+        await applyAutosave(availableOnly)
 
         try {
           const allProductsRes = await fetch(`${API}/api/products`)
