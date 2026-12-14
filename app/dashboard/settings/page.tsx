@@ -21,9 +21,10 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Package, Trash2 } from "lucide-react"
+import { Package, Trash2, Mail } from "lucide-react"
 import { BatchManagementTab } from "@/components/BatchManagementTab"
 import { HSNManagementTab } from "@/components/HSNManagementTab"
+import { AttendanceEmailSettings } from "@/components/attendance-email-settings"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -1129,7 +1130,7 @@ export default function SettingsPage() {
               </CardHeader>
               <CardContent>
                 <Tabs defaultValue="batches" className="w-full">
-                <TabsList className="grid w-full grid-cols-4">
+                <TabsList className="grid w-full grid-cols-5">
                   <TabsTrigger value="batches">
                     <Package className="h-4 w-4 mr-2" />
                     Batch Management
@@ -1141,6 +1142,10 @@ export default function SettingsPage() {
                   <TabsTrigger value="twofa">
                     <ShieldCheck className="h-4 w-4 mr-2" />
                     2FA
+                  </TabsTrigger>
+                  <TabsTrigger value="attendance-email">
+                    <Mail className="h-4 w-4 mr-2" />
+                    Attendance email
                   </TabsTrigger>
                   <TabsTrigger value="flush">
                     <Trash2 className="h-4 w-4 mr-2" />
@@ -1343,6 +1348,10 @@ export default function SettingsPage() {
                         </Dialog>
                       </CardContent>
                     </Card>
+                  </TabsContent>
+
+                  <TabsContent value="attendance-email" className="space-y-6">
+                    <AttendanceEmailSettings />
                   </TabsContent>
 
                   <TabsContent value="flush" className="space-y-6">
