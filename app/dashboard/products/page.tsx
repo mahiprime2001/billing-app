@@ -658,7 +658,7 @@ export default function ProductsPage() {
     }
 
     if (unsavedStock) {
-      alert(`You typed ${unsavedStock} in the stock box but didn't save it. Press the stock button first, or clear the box.`);
+      alert(`You have an unsaved stock change (${unsavedStock}). Press "Save stock" or "Clear" first.`);
       return;
     }
 
