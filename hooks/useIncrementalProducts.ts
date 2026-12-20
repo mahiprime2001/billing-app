@@ -321,6 +321,8 @@ export function useIncrementalProducts(pageSize: number = DEFAULT_PAGE_SIZE): In
   const mutate = useCallback(
     async (updater?: Updater<ProductType[]>, options?: MutateOptions) => {
       if (updater !== undefined) {
+        // The list just changed on screen: coming back to the page must not show the older remembered copy.
+        invalidateFreshCache(FULL_LIST_CACHE_KEY(pageSize))
         if (typeof updater === "function") {
           setData((prev) => {
             const next = (updater as (prev: ProductType[]) => ProductType[])(prev)

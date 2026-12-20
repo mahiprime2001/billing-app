@@ -68,6 +68,7 @@ import { ScrollToBottomButton } from "@/components/ScrollToBottomButton";
 import { ScrollToTopButton } from "@/components/ScrollToTopButton";
 import { BatchInput } from "@/components/BatchInput";
 import { BatchPicker } from "@/components/BatchPicker";
+import { StockAdjust, type StockNumbers } from "@/components/stock-adjust";
 import { unifiedPrint } from "@/app/utils/printUtils";
 
 interface AdminUser {
@@ -248,6 +249,9 @@ export default function ProductsPage() {
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false)
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false)
   const [editingProduct, setEditingProduct] = useState<Product | null>(null)
+  // Pieces typed in the edit screen's stock box but not saved yet ("" = none), and whether that save is running.
+  const [unsavedStock, setUnsavedStock] = useState("")
+  const [stockSaving, setStockSaving] = useState(false)
   const [isPrintDialogOpen, setIsPrintDialogOpen] = useState(false)
   // Product store-distribution panel state
   const [distributionProduct, setDistributionProduct] = useState<Product | null>(null)
@@ -625,14 +629,36 @@ export default function ProductsPage() {
     }
   };
 
+  // The stock buttons saved a change: show the new numbers in the list straight away.
+  const applyStockNumbers = (productId: string, n: StockNumbers) => {
+    void mutate(
+      (prev) =>
+        Array.isArray(prev)
+          ? prev.map((p) =>
+              p.id === productId
+                ? ({
+                    ...p,
+                    stock: n.stock,
+                    globalStock: n.stock,
+                    inStoresStock: n.inStores,
+                    allocatedStock: n.inStores,
+                    availableStock: Math.max(0, n.stock - n.inStores),
+                  } as ProductType)
+                : p,
+            )
+          : prev,
+      { revalidate: false },
+    );
+  };
+
   const handleEditProduct = async () => {
-    if (!editingProduct || !formData.name || !formData.price || !formData.stock) {
+    if (!editingProduct || !formData.name || !formData.price) {
       alert("Please fill in all required fields");
       return;
     }
 
-    if (Number.parseInt(formData.stock) < 0) {
-      alert("Stock quantity cannot be negative");
+    if (unsavedStock) {
+      alert(`You typed ${unsavedStock} in the stock box but didn't save it. Press the stock button first, or clear the box.`);
       return;
     }
 
@@ -676,7 +702,7 @@ export default function ProductsPage() {
     const updatedProduct: Partial<ProductType> = {
       name: formData.name,
       price: Number.parseInt(formData.price),
-      stock: Number.parseInt(formData.stock),
+      // stock is not sent: it has its own buttons (StockAdjust), so this can't undo a sale made meanwhile
       sellingPrice: Number.parseInt(formData.sellingPrice),
       barcode: validBarcodes.join(","), // Join array into a comma-separated string for 'barcode' field
       batchid: formData.batchid === "" ? undefined : formData.batchid, // Send undefined if batchid is empty
@@ -3169,6 +3195,7 @@ return (
         <Dialog
           open={isEditDialogOpen}
           onOpenChange={(open) => {
+            if (!open && stockSaving) return; // wait for the stock answer, so it is never missed
             setIsEditDialogOpen(open);
             if (!open) {
               resetForm();
@@ -3238,19 +3265,6 @@ return (
                     placeholder="0"
                   />
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="edit-stock">Stock Quantity *</Label>
-                  <Input
-                    id="edit-stock"
-                    type="number"
-                    min="0"
-                    value={formData.stock}
-                    onChange={(e) => setFormData({ ...formData, stock: e.target.value })}
-                    placeholder="0"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="edit-sellingPrice">Selling Price (₹)</Label>
                 <Input
@@ -3300,6 +3314,16 @@ return (
                 />
               </div>
             </div>
+              {editingProduct && (
+                <StockAdjust
+                  key={editingProduct.id}
+                  productId={editingProduct.id}
+                  sold={(editingProduct as any).soldStock}
+                  onSaved={(n) => applyStockNumbers(editingProduct.id, n)}
+                  onUnsavedChange={setUnsavedStock}
+                  onSavingChange={setStockSaving}
+                />
+              )}
               {/* Batch Selection for Edit Product (Optional) */}
               
               <div className="space-y-2">
@@ -3346,6 +3370,7 @@ return (
             <DialogFooter>
               <Button
                 variant="outline"
+                disabled={stockSaving}
                 onClick={() => {
                   setIsEditDialogOpen(false)
                   resetForm()
@@ -3354,7 +3379,7 @@ return (
               >
                 Cancel
               </Button>
-              <Button onClick={handleEditProduct}>Update Product</Button>
+              <Button onClick={handleEditProduct} disabled={stockSaving}>Update Product</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
