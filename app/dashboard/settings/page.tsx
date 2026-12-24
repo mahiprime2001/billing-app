@@ -198,11 +198,6 @@ export default function SettingsPage() {
   const [editingGstId, setEditingGstId] = useState<string | null>(null)
   const [editingGstDraft, setEditingGstDraft] = useState<{ gst_number: string; state: string }>({ gst_number: "", state: "" })
   const [isLoading, setIsLoading] = useState(false)
-  const [selectedFlushCategory, setSelectedFlushCategory] = useState<"products" | "stores" | "users" | "bills" | "">("")
-  const [isFirstConfirmOpen, setIsFirstConfirmOpen] = useState(false)
-  const [isSecondConfirmOpen, setIsSecondConfirmOpen] = useState(false)
-  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([])
-  const [adminUsersToKeep, setAdminUsersToKeep] = useState<string[]>([])
   const [superAdmins, setSuperAdmins] = useState<SuperAdminUser[]>([])
   const [selectedTwofaUser, setSelectedTwofaUser] = useState<string | null>(null)
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null)
@@ -243,35 +238,10 @@ export default function SettingsPage() {
     }
 
     loadSettings()
-    fetchAdminUsers()
     fetchSuperAdmins()
     fetchGstRegistrations()
   }, [router])
 
-  const fetchAdminUsers = async () => {
-    try {
-      const response = await fetchWithBackendRetry("/api/admin-users")
-      if (response.ok) {
-        const data = await response.json()
-        const users = Array.isArray(data) ? data : Array.isArray(data?.adminUsers) ? data.adminUsers : []
-        setAdminUsers(users)
-      } else {
-        console.error("Failed to fetch admin users:", response.statusText)
-        toast({
-          title: "Error",
-          description: "Failed to load admin users for flush option.",
-          variant: "destructive",
-        })
-      }
-    } catch (error) {
-      console.error("Failed to fetch admin users:", error)
-      toast({
-          title: "Error",
-          description: toNetworkErrorMessage(error, "/api/admin-users"),
-          variant: "destructive",
-      })
-    }
-  }
 
   const fetchSuperAdmins = async () => {
     try {
@@ -710,62 +680,6 @@ export default function SettingsPage() {
     }
   }
 
-  const handleFlushData = async () => {
-    if (!selectedFlushCategory) {
-      toast({
-        title: "Select Category",
-        description: "Please select a data category to flush.",
-        variant: "destructive",
-      })
-      return
-    }
-
-    setIsLoading(true)
-    try {
-      const response = await fetchWithBackendRetry("/api/flush-data", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Admin-Role": currentUser?.role ?? "",
-        },
-        body: JSON.stringify({
-          type: selectedFlushCategory,
-          category: selectedFlushCategory,
-          role: currentUser?.role ?? "",
-          adminUsersToKeep: selectedFlushCategory === "users" ? adminUsersToKeep : [],
-        }),
-      })
-
-      if (!response.ok) {
-        let errorMessage = "Failed to flush data"
-        try {
-          const errData = await response.json()
-          errorMessage = errData?.error || errData?.details || errorMessage
-        } catch {
-          // Ignore parsing errors and keep default message
-        }
-        throw new Error(errorMessage)
-      }
-
-      toast({
-        title: "Data Flushed",
-        description: `${selectedFlushCategory} data has been successfully erased.`,
-      })
-      setSelectedFlushCategory("")
-      setAdminUsersToKeep([])
-    } catch (error) {
-      console.error("Error flushing data:", error)
-      toast({
-        title: "Error",
-        description: toNetworkErrorMessage(error, "/api/flush-data"),
-        variant: "destructive",
-      })
-    } finally {
-      setIsLoading(false)
-      setIsFirstConfirmOpen(false)
-      setIsSecondConfirmOpen(false)
-    }
-  }
 
 
   if (!currentUser) {
@@ -1119,7 +1033,7 @@ export default function SettingsPage() {
               </CardContent>
             </Card>
 
-            {/* Batch Management and Flush Data */}
+            {/* Batch Management and data utilities */}
             <Card className="xl:col-span-2">
               <CardHeader>
                 <CardTitle className="flex items-center">
@@ -1130,7 +1044,7 @@ export default function SettingsPage() {
               </CardHeader>
               <CardContent>
                 <Tabs defaultValue="batches" className="w-full">
-                <TabsList className="grid w-full grid-cols-5">
+                <TabsList className="grid w-full grid-cols-4">
                   <TabsTrigger value="batches">
                     <Package className="h-4 w-4 mr-2" />
                     Batch Management
@@ -1146,10 +1060,6 @@ export default function SettingsPage() {
                   <TabsTrigger value="attendance-email">
                     <Mail className="h-4 w-4 mr-2" />
                     Attendance email
-                  </TabsTrigger>
-                  <TabsTrigger value="flush">
-                    <Trash2 className="h-4 w-4 mr-2" />
-                    Flush Data
                   </TabsTrigger>
                 </TabsList>
                   <TabsContent value="batches" className="space-y-6">
@@ -1352,130 +1262,6 @@ export default function SettingsPage() {
 
                   <TabsContent value="attendance-email" className="space-y-6">
                     <AttendanceEmailSettings />
-                  </TabsContent>
-
-                  <TabsContent value="flush" className="space-y-6">
-                    <Card>
-                      <CardHeader>
-                        <CardTitle className="flex items-center">
-                          <Trash2 className="h-5 w-5 mr-2" />
-                          Flush Data
-                        </CardTitle>
-                        <CardDescription>Permanently delete data from selected categories.</CardDescription>
-                      </CardHeader>
-                      <CardContent className="space-y-4">
-                        <div className="space-y-2">
-                          <Label htmlFor="flush-category">Select Data Category to Flush</Label>
-                          <Select
-                            value={selectedFlushCategory}
-                            onValueChange={(value: "products" | "stores" | "users" | "bills" | "") =>
-                              setSelectedFlushCategory(value)
-                            }
-                          >
-                            <SelectTrigger id="flush-category">
-                              <SelectValue placeholder="Select category" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="products">Products</SelectItem>
-                              <SelectItem value="stores">Stores</SelectItem>
-                              <SelectItem value="users">Users</SelectItem>
-                              <SelectItem value="bills">Bills</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-
-                        {selectedFlushCategory === "users" && (
-                          <div className="space-y-2">
-                            <Label>Select Admin Users to Keep</Label>
-                            <div
-                              className={`grid grid-cols-1 sm:grid-cols-2 gap-2 ${
-                                adminUsers.length > 4 ? "max-h-[220px] overflow-y-auto pr-2" : ""
-                              }`}
-                            >
-                              {adminUsers.map((admin) => (
-                                <div key={admin.email} className="flex items-center space-x-2">
-                                  <input
-                                    type="checkbox"
-                                    id={`admin-${admin.email}`}
-                                    checked={adminUsersToKeep.includes(admin.email)}
-                                    onChange={(e) => {
-                                      if (e.target.checked) {
-                                        setAdminUsersToKeep((prev) => [...prev, admin.email])
-                                      } else {
-                                        setAdminUsersToKeep((prev) =>
-                                          prev.filter((email) => email !== admin.email)
-                                        )
-                                      }
-                                    }}
-                                    className="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
-                                  />
-                                  <Label htmlFor={`admin-${admin.email}`} className="font-normal">
-                                    {admin.name} ({admin.email})
-                                  </Label>
-                                </div>
-                              ))}
-                            </div>
-                            <p className="text-sm text-gray-500">
-                              Selected admin users will NOT be deleted. All other users will be erased.
-                            </p>
-                          </div>
-                        )}
-
-                        <AlertDialog open={isFirstConfirmOpen} onOpenChange={setIsFirstConfirmOpen}>
-                          <AlertDialogTrigger asChild>
-                            <Button
-                              variant="destructive"
-                              disabled={!selectedFlushCategory || isLoading}
-                              className="w-full"
-                            >
-                              Flush Selected Data
-                            </Button>
-                          </AlertDialogTrigger>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
-                              <AlertDialogDescription>
-                                This action cannot be undone. This will permanently delete all{" "}
-                                <span className="font-bold text-red-600">{selectedFlushCategory}</span> data.
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel>Cancel</AlertDialogCancel>
-                              <AlertDialogAction
-                                onClick={() => {
-                                  setIsSecondConfirmOpen(true)
-                                }}
-                                className="bg-red-600 hover:bg-red-700"
-                              >
-                                Continue
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
-
-                        <AlertDialog open={isSecondConfirmOpen} onOpenChange={setIsSecondConfirmOpen}>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>Final Confirmation: Erase Data?</AlertDialogTitle>
-                              <AlertDialogDescription>
-                                You are about to permanently erase ALL{" "}
-                                <span className="font-bold text-red-600">{selectedFlushCategory}</span> data. This
-                                includes all associated records in the database. This action is irreversible.
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel>Cancel</AlertDialogCancel>
-                              <AlertDialogAction
-                                onClick={handleFlushData}
-                                className="bg-red-600 hover:bg-red-700"
-                              >
-                                I Understand, Erase Data
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
-                      </CardContent>
-                    </Card>
                   </TabsContent>
                 </Tabs>
               </CardContent>
