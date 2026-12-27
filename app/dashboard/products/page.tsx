@@ -1386,7 +1386,6 @@ const handleDeleteProduct = async (productId: string) => {
       return dateB - dateA;
     });
   
-  // console.log("Filtered Products:", sortedFilteredProducts);
   return sortedFilteredProducts;
 }, [
   products,
@@ -1449,7 +1448,6 @@ const handleDeleteProduct = async (productId: string) => {
       return sum + (stock * sellingPrice);
     }, 0);
     
-    console.log("Calculated Total Selling Value:", totalValue.toFixed(2));
     return totalValue.toFixed(2);
   }, [filteredProducts]);
 
@@ -1465,7 +1463,6 @@ const handleDeleteProduct = async (productId: string) => {
       return sum + (stock * costPrice);
     }, 0);
     
-    console.log("Calculated Total Cost Value:", totalValue.toFixed(2));
     return totalValue.toFixed(2);
   }, [filteredProducts]);
 
@@ -1561,20 +1558,17 @@ const handleDeleteProduct = async (productId: string) => {
     const createdAtValue = p?.createdAt || (p as any)?.createdat;
     
     if (!createdAtValue) {
-      console.log('Product missing createdAt:', p);
       continue;
     }
     
     const d = new Date(createdAtValue);
     if (Number.isNaN(d.getTime())) {
-      console.log('Invalid date for product:', p, 'createdAt:', createdAtValue);
       continue;
     }
     
     const key = d.toISOString().slice(0, 10);
     map[key] = [...(map[key] || []), p];
   }
-  console.log('Final productsByDate map:', map);
   return map;
 }, [products]);
 

@@ -340,22 +340,17 @@ export default function SettingsPage() {
       requestAndroidUpdateCheck();
       return;
     }
-    console.log('Button clicked, isCheckingUpdate:', isCheckingUpdate);
     
     // Prevent multiple clicks while checking
     if (isCheckingUpdate) {
-      console.log('Already checking, returning early');
       return;
     }
 
-    console.log('Starting update check...');
     setIsCheckingUpdate(true);
     setUpdateStatus(null);
 
     try {
-      console.log('Calling invoke...');
       const result = await invoke<UpdateCheckResult>('check_for_updates');
-      console.log('Invoke result:', result);
 
       if (result.available && result.version) {
         setUpdateStatus({
@@ -384,7 +379,6 @@ export default function SettingsPage() {
         variant: "destructive",
       });
     } finally {
-      console.log('Resetting isCheckingUpdate to false');
       setIsCheckingUpdate(false);
     }
   };

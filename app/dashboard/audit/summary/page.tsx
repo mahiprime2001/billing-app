@@ -39,6 +39,7 @@ import {
   Wrench,
   CheckCheck,
   ArrowRightLeft,
+  Search,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
@@ -391,12 +392,42 @@ function OutcomeBreakdown({ items }: { items: AuditItem[] }) {
 // ============================================================
 
 function StockLens({ items }: { items: AuditItem[] }) {
+  const [search, setSearch] = useState("")
   const groups: { key: AuditOutcome; items: AuditItem[] }[] = useMemo(() => {
     const order: AuditOutcome[] = ["missing", "short", "unscanned", "over", "found", "verified"]
+    const q = search.trim().toLowerCase()
+    const shown = q
+      ? items.filter((it) =>
+          [it.name, it.barcode, it.productId, ...(it.barcodes || [])].some((v) => String(v ?? "").toLowerCase().includes(q)),
+        )
+      : items
     return order
-      .map((key) => ({ key, items: items.filter((it) => it.outcome === key) }))
+      .map((key) => ({ key, items: shown.filter((it) => it.outcome === key) }))
       .filter((g) => g.items.length > 0)
-  }, [items])
+  }, [items, search])
+
+  const searchBox = (
+    <div className="relative max-w-sm">
+      <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+      <Input
+        placeholder="Search product or barcode..."
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        className="h-9 pl-8"
+      />
+    </div>
+  )
+
+  if (groups.length === 0 && search.trim()) {
+    return (
+      <div className="space-y-4">
+        {searchBox}
+        <Card>
+          <CardContent className="py-12 text-center text-muted-foreground">No products match "{search.trim()}".</CardContent>
+        </Card>
+      </div>
+    )
+  }
 
   if (groups.length === 0) {
     return (
@@ -410,6 +441,7 @@ function StockLens({ items }: { items: AuditItem[] }) {
 
   return (
     <div className="space-y-4">
+      {searchBox}
       {groups.map((g) => {
         const meta = OUTCOME_META[g.key]
         return (

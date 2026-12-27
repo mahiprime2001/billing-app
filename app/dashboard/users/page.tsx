@@ -128,25 +128,10 @@ export default function UsersPage() {
       .catch(() => {})
   }
   try {
-    console.log("[FRONTEND] loadUsers - Fetching users...");
     const response = await fetch(API_BASE + "/api/users");
 
     if (response.ok) {
       const data = await response.json();
-      console.log("[FRONTEND] loadUsers - Received data:", data);
-      console.log("[FRONTEND] loadUsers - Number of users:", data.length);
-
-      // Log each user's assignedStores
-      data.forEach((user: AdminUser, index: number) => {
-        console.log(`[FRONTEND] User ${index + 1} (${user.name}):`, {
-          id: user.id,
-          email: user.email,
-          role: user.role,
-          assignedStores: user.assignedStores,
-          assignedStoresType: typeof user.assignedStores,
-          assignedStoresIsArray: Array.isArray(user.assignedStores),
-        });
-      });
 
       setUsers(data);
       setIsUsersOfflineFallback(false);
@@ -260,9 +245,6 @@ export default function UsersPage() {
     }
 
     // 🔍 Debug logs
-    console.log("[FRONTEND] handleAddUser - formData:", formData);
-    console.log("[FRONTEND] handleAddUser - formData.assignedStores:", formData.assignedStores);
-    console.log("[FRONTEND] handleAddUser - payload being sent:", JSON.stringify(payload, null, 2));
 
     const response = await fetch(API_BASE + "/api/users", {
       method: "POST",
@@ -270,11 +252,9 @@ export default function UsersPage() {
       body: JSON.stringify(payload),
     });
 
-    console.log("[FRONTEND] Response status:", response.status);
     
     if (response.ok) {
       const result = await response.json();
-      console.log("[FRONTEND] Response data:", result);
       loadUsers();
       resetForm();
       setIsAddDialogOpen(false);
@@ -334,9 +314,6 @@ export default function UsersPage() {
   }
 
   // 🔍 Debug logs
-  console.log("[FRONTEND] handleEditUser - formData:", formData);
-  console.log("[FRONTEND] handleEditUser - formData.assignedStores:", formData.assignedStores);
-  console.log("[FRONTEND] handleEditUser - payload being sent:", JSON.stringify(payload, null, 2));
 
   try {
     const response = await fetch(API_BASE + `/api/users/${editingUser.id}`, {
@@ -345,11 +322,9 @@ export default function UsersPage() {
       body: JSON.stringify(payload),
     });
 
-    console.log("[FRONTEND] Response status:", response.status);
 
     if (response.ok) {
       const result = await response.json();
-      console.log("[FRONTEND] Response data:", result);
       loadUsers();
       resetForm();
       setEditingUser(null);
@@ -395,8 +370,6 @@ export default function UsersPage() {
   //   setIsEditDialogOpen(true)
   //   setShowPassword(true)
 
-  //   console.log("User object in openEditDialog:", user);
-  //   console.log("User password in openEditDialog:", user.password);
 
   //   setFormData({
   //     name: user.name,
@@ -416,17 +389,6 @@ const handleOpenEditDialog = (user: AdminUser) => {
   setIsEditDialogOpen(true);
   setShowPassword(false);
   
-  console.log("--- Opening Edit Dialog ---");
-  console.log("User being edited:", {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    role: user.role,
-    assignedStores: user.assignedStores,
-    status: user.status,
-    password: user.password,
-  });
-  console.log("All available stores for context:", stores.map(s => ({ id: s.id, name: s.name, status: s.status })));
 
   setFormData((prevFormData) => {
     // Ensure assignedStores is always an array
@@ -455,9 +417,6 @@ const handleOpenEditDialog = (user: AdminUser) => {
       status: user.status,
     };
     
-    console.log("FormData after setting:", newFormData);
-    console.log("AssignedStores type:", typeof newFormData.assignedStores, "Is array:", Array.isArray(newFormData.assignedStores));
-    console.log("AssignedStores value:", newFormData.assignedStores);
     
     return newFormData;
   });

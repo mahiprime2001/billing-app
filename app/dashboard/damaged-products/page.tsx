@@ -13,7 +13,8 @@ import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Package, Wrench, RefreshCw, AlertTriangle, Trash2, RotateCcw, Send } from "lucide-react"
+import { Package, Wrench, RefreshCw, AlertTriangle, Trash2, RotateCcw, Send, Search } from "lucide-react"
+import { Input } from "@/components/ui/input"
 
 const API = API_BASE
 
@@ -60,6 +61,7 @@ export default function DamagedProductsPage() {
   const [workingId, setWorkingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reasonFilter, setReasonFilter] = useState<string>("all")
+  const [search, setSearch] = useState("")
 
   // send fixed -> store
   const [stores, setStores] = useState<{ id: string; name?: string }[]>([])
@@ -122,8 +124,15 @@ export default function DamagedProductsPage() {
     }
   }
 
-  const byReason = (list: StoreDamageReturnRow[]) =>
-    reasonFilter === "all" ? list : list.filter((r) => r.reasonType === reasonFilter)
+  const byReason = (list: StoreDamageReturnRow[]) => {
+    const q = search.trim().toLowerCase()
+    return list.filter(
+      (r) =>
+        (reasonFilter === "all" || r.reasonType === reasonFilter) &&
+        (!q ||
+          [r.products?.name, r.productId, r.stores?.name].some((v) => String(v ?? "").toLowerCase().includes(q))),
+    )
+  }
 
   const grouped = useMemo(() => {
     const g: Record<Category, StoreDamageReturnRow[]> = {
@@ -193,7 +202,16 @@ export default function DamagedProductsPage() {
               Fix or discard damaged products. Discarded items can be re-fixed; fixed items can be sent to a store.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Search product or store..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="h-9 w-56 pl-8"
+              />
+            </div>
             {reasonFilterSelect}
             <Button variant="outline" onClick={() => loadRows()}>
               <RefreshCw className="h-4 w-4 mr-2" />

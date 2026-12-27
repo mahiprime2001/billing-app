@@ -14,7 +14,8 @@ import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Calendar, CheckCircle, Clock, FileText, History as HistoryIcon, Percent, Printer, Tag, Trash2, User, XCircle } from "lucide-react"
+import { Calendar, CheckCircle, Clock, FileText, History as HistoryIcon, Percent, Printer, Search, Tag, Trash2, User, XCircle } from "lucide-react"
+import { Input } from "@/components/ui/input"
 
 type DiscountStatus = "pending" | "approved" | "rejected"
 
@@ -67,6 +68,7 @@ function DiscountRequests() {
   const [adminUser, setAdminUser] = useState<{ id?: string; userId?: string; name?: string }>({})
   const [selectedDiscountIds, setSelectedDiscountIds] = useState<string[]>([])
   const [isOfflineFallback, setIsOfflineFallback] = useState(false)
+  const [search, setSearch] = useState("")
 
   // Polling refs
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -227,13 +229,25 @@ function DiscountRequests() {
   const formatTime = (value: string) =>
     new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
 
+  // Search box: bill, discount ID, or who asked (name or user ID)
+  const searchedRequests = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return requests
+    return requests.filter((item) => {
+      const userId = item.userId || item.user_id || ""
+      return [
+        item.billId, item.bill_id, item.discountId, item.discount_id, userId,
+        userNameById[userId], item.userName, (item as any).user_name,
+      ].some((v) => String(v ?? "").toLowerCase().includes(q))
+    })
+  }, [requests, search, userNameById])
   const pendingRequests = useMemo(
-    () => requests.filter((item) => (item.status || "").toLowerCase() === "pending"),
-    [requests],
+    () => searchedRequests.filter((item) => (item.status || "").toLowerCase() === "pending"),
+    [searchedRequests],
   )
   const approvedRequests = useMemo(
-    () => requests.filter((item) => (item.status || "").toLowerCase() === "approved"),
-    [requests],
+    () => searchedRequests.filter((item) => (item.status || "").toLowerCase() === "approved"),
+    [searchedRequests],
   )
 
   const getDiscountId = (item: DiscountRequest) => item.discountId || item.discount_id || ""
@@ -375,7 +389,18 @@ function DiscountRequests() {
             Showing {requests.length.toLocaleString()} discount requests from the last sync — no connection right now.
           </div>
         )}
-        <p className="text-muted-foreground">Approve or decline discount requests tied to invoices.</p>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-muted-foreground">Approve or decline discount requests tied to invoices.</p>
+          <div className="relative">
+            <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Input
+              placeholder="Search bill, discount or cashier..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="h-9 w-full pl-8 sm:w-64"
+            />
+          </div>
+        </div>
 
         <Card>
           <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

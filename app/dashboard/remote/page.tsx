@@ -109,7 +109,7 @@ export default function RemoteHelpPage() {
 
         <Card>
           <CardContent className="p-0">
-            <table className="w-full text-sm">
+            <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-sm">
               <thead className="border-b bg-muted/40 text-left">
                 <tr>
                   <th className="p-3">Computer</th>
@@ -154,7 +154,7 @@ export default function RemoteHelpPage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </CardContent>
         </Card>
 
@@ -162,7 +162,7 @@ export default function RemoteHelpPage() {
           <CardContent className="p-4">
             <div className="mb-2 font-semibold">Recent sessions</div>
             {log.length === 0 ? <div className="text-sm text-muted-foreground">None yet.</div> : (
-              <table className="w-full text-sm">
+              <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-sm">
                 <tbody>
                   {log.map((s) => (
                     <tr key={s.id} className="border-b last:border-0">
@@ -176,7 +176,7 @@ export default function RemoteHelpPage() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </table></div>
             )}
           </CardContent>
         </Card>

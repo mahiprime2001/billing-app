@@ -9,7 +9,8 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { AlertTriangle, Info, XCircle, RefreshCw } from "lucide-react"
+import { AlertTriangle, Info, XCircle, RefreshCw, Search } from "lucide-react"
+import { Input } from "@/components/ui/input"
 import { formatDisplayDateTime } from "@/app/utils/formatDate"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import LogsServerErrors from "@/components/logs-server-errors"
@@ -50,6 +51,7 @@ export default function LogsPage() {
   const [error, setError] = useState<string | null>(null)
   const [isOfflineFallback, setIsOfflineFallback] = useState(false)
   const [severityFilter, setSeverityFilter] = useState<"all" | ServerEvent["severity"]>("all")
+  const [search, setSearch] = useState("")
 
   useEffect(() => {
     const isLoggedIn = localStorage.getItem("adminLoggedIn")
@@ -91,6 +93,15 @@ export default function LogsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [severityFilter])
   useBackgroundPoll(() => loadEvents(true))
+
+  // Search box: message, type, store, reference or details
+  const shownEvents = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return events
+    return events.filter((e) =>
+      [e.message, e.event_type, e.store_id, e.ref_id, e.detail].some((v) => String(v ?? "").toLowerCase().includes(q)),
+    )
+  }, [events, search])
 
   const counts = useMemo(() => {
     const c = { info: 0, warning: 0, error: 0 }
@@ -135,7 +146,16 @@ export default function LogsPage() {
           <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{error}</div>
         )}
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative">
+            <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Input
+              placeholder="Search logs..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="h-9 w-56 pl-8"
+            />
+          </div>
           <Select value={severityFilter} onValueChange={(v) => setSeverityFilter(v as typeof severityFilter)}>
             <SelectTrigger className="w-44">
               <SelectValue placeholder="Severity" />
@@ -151,13 +171,13 @@ export default function LogsPage() {
 
         <Card>
           <CardContent className="p-0">
-            {events.length === 0 ? (
+            {shownEvents.length === 0 ? (
               <div className="p-8 text-center text-sm text-muted-foreground">
                 {loading ? "Loading..." : "No events yet."}
               </div>
             ) : (
               <div className="divide-y">
-                {events.map((event) => {
+                {shownEvents.map((event) => {
                   const Icon = SEVERITY_ICON[event.severity]
                   return (
                     <div key={event.id} className="flex items-start gap-3 px-4 py-3">

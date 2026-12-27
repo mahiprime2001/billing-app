@@ -49,7 +49,6 @@ async function sha256Hex(text: string): Promise<string> {
 }
 
 export default function LoginPage() {
-  console.log("LoginPage component rendered");
   const router = useRouter()
   const [showPassword, setShowPassword] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
