@@ -12,6 +12,11 @@ import { getFreshCache, setFreshCache, invalidateFreshCache } from "@/lib/api-ca
 // even though the assembled result is the same list.
 const FULL_LIST_CACHE_KEY = (pageSize: number) => `products:full:${pageSize}`
 
+// The last complete list, kept for as long as the app is open (the 45 s freshness cache above only
+// decides whether to ask the server again). Coming back to the Products page shows this at once and
+// refreshes quietly behind it, instead of an empty table and a loading bar every time.
+const lastKnownList = new Map<number, ProductType[]>()
+
 // The local mirror only stores what lib/local-db.ts's products table has --
 // no createdAt/updatedAt/batchid. synced_at (when this row was last pulled)
 // stands in for both timestamps rather than leaving them blank; this is a
@@ -46,6 +51,8 @@ export interface IncrementalProductsResult {
   totalCount: number | null
   progress: number
   isOfflineFallback: boolean
+  // A list is on screen and a fresh one is loading behind it (no loading bar, just "Updating...")
+  isRefreshing: boolean
   mutate: (
     updater?: Updater<ProductType[]> | undefined,
     options?: MutateOptions,
@@ -141,9 +148,10 @@ async function fetchProductsPageWithRetry(
 }
 
 export function useIncrementalProducts(pageSize: number = DEFAULT_PAGE_SIZE): IncrementalProductsResult {
-  const [data, setData] = useState<ProductType[]>([])
+  const [data, setData] = useState<ProductType[]>(() => lastKnownList.get(pageSize) ?? [])
   const [error, setError] = useState<Error | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
+  const [isLoading, setIsLoading] = useState(() => !lastKnownList.has(pageSize))
+  const [isRefreshing, setIsRefreshing] = useState(false)
   const [isStreaming, setIsStreaming] = useState(false)
   const [loadedPages, setLoadedPages] = useState(0)
   const [totalCount, setTotalCount] = useState<number | null>(null)
@@ -155,11 +163,23 @@ export function useIncrementalProducts(pageSize: number = DEFAULT_PAGE_SIZE): In
   const fetchAll = useCallback(async (): Promise<ProductType[]> => {
     const myVersion = ++fetchVersionRef.current
     setError(null)
-    setIsLoading(true)
-    setIsStreaming(true)
-    setLoadedPages(0)
-    setTotalCount(null)
     setIsOfflineFallback(false)
+    // "Quiet" = a list is already on screen (last complete list, or the PC's saved copy below): load the
+    // fresh one behind it and swap it in only when complete, so the table never empties or shrinks.
+    const remembered = lastKnownList.get(pageSize)
+    let quiet = Boolean(remembered && remembered.length > 0)
+    if (quiet) {
+      setData(remembered as ProductType[])
+      setTotalCount((remembered as ProductType[]).length)
+      setIsLoading(false)
+      setIsStreaming(false)
+      setIsRefreshing(true)
+    } else {
+      setIsLoading(true)
+      setIsStreaming(true)
+      setLoadedPages(0)
+      setTotalCount(null)
+    }
 
     // A page revisited within the freshness window (see lib/api-cache.ts)
     // reuses the last fully-assembled list instantly instead of re-running
@@ -173,6 +193,7 @@ export function useIncrementalProducts(pageSize: number = DEFAULT_PAGE_SIZE): In
       setLoadedPages(1)
       setIsLoading(false)
       setIsStreaming(false)
+      setIsRefreshing(false)
       return cachedFullList
     }
 
@@ -185,6 +206,7 @@ export function useIncrementalProducts(pageSize: number = DEFAULT_PAGE_SIZE): In
       pageBuckets[pageNumber - 1] = items
       pagesCompleted += 1
       if (fetchVersionRef.current !== myVersion) return
+      if (quiet) return // keep showing the earlier list; the complete new one replaces it at the end
       // Always flatten in page order so newest-first ordering is preserved
       // even when pages arrive out of order from parallel fetches.
       const flat: ProductType[] = []
@@ -205,9 +227,14 @@ export function useIncrementalProducts(pageSize: number = DEFAULT_PAGE_SIZE): In
     // offline-fallback flag since this isn't a failure, just a head start.
     getLocalProducts()
       .then((localProducts) => {
-        if (fetchVersionRef.current !== myVersion || firstPageApplied || localProducts.length === 0) return
+        if (fetchVersionRef.current !== myVersion || firstPageApplied || quiet || localProducts.length === 0) return
+        // First open since the app started: the PC's saved copy appears at once, the fresh list loads behind it
+        quiet = true
         setData(localProducts.map(localProductToProductType))
+        setTotalCount(localProducts.length)
         setIsLoading(false)
+        setIsStreaming(false)
+        setIsRefreshing(true)
       })
       .catch(() => {})
 
@@ -216,7 +243,7 @@ export function useIncrementalProducts(pageSize: number = DEFAULT_PAGE_SIZE): In
       const firstPayload = await fetchProductsPageWithRetry(baseUrl, 1, pageSize)
       if (fetchVersionRef.current !== myVersion) return []
       const firstItems = Array.isArray(firstPayload.data) ? firstPayload.data : []
-      if (typeof firstPayload.total === "number") {
+      if (typeof firstPayload.total === "number" && !quiet) {
         setTotalCount(firstPayload.total)
       }
       applyPage(1, firstItems)
@@ -224,6 +251,11 @@ export function useIncrementalProducts(pageSize: number = DEFAULT_PAGE_SIZE): In
       const hasMoreInitial = Boolean(firstPayload.hasMore) && firstItems.length > 0
       if (!hasMoreInitial) {
         setFreshCache(fullListCacheKey, firstItems)
+        lastKnownList.set(pageSize, firstItems)
+        if (quiet) {
+          setData(firstItems)
+          setTotalCount(firstItems.length)
+        }
         return firstItems
       }
 
@@ -272,10 +304,22 @@ export function useIncrementalProducts(pageSize: number = DEFAULT_PAGE_SIZE): In
       const final: ProductType[] = []
       for (const bucket of pageBuckets) if (bucket) final.push(...bucket)
       setFreshCache(fullListCacheKey, final)
+      lastKnownList.set(pageSize, final)
+      if (quiet && fetchVersionRef.current === myVersion) {
+        setData(final)
+        setTotalCount(final.length)
+        setLoadedPages(pagesCompleted)
+      }
       return final
     } catch (err) {
       const fallback: ProductType[] = []
       for (const bucket of pageBuckets) if (bucket) fallback.push(...bucket)
+
+      // A list is already on screen: keep it (never swap in a half-loaded one) and say it could not be refreshed.
+      if (quiet) {
+        if (fetchVersionRef.current === myVersion) setIsOfflineFallback(true)
+        return remembered ?? fallback
+      }
 
       // Nothing at all loaded (not even page 1) -- this is the "genuinely
       // offline" case, not a mid-stream hiccup after partial success. Fall
@@ -305,6 +349,7 @@ export function useIncrementalProducts(pageSize: number = DEFAULT_PAGE_SIZE): In
       if (fetchVersionRef.current === myVersion) {
         setIsLoading(false)
         setIsStreaming(false)
+        setIsRefreshing(false)
       }
     }
   }, [pageSize])
@@ -326,9 +371,12 @@ export function useIncrementalProducts(pageSize: number = DEFAULT_PAGE_SIZE): In
         if (typeof updater === "function") {
           setData((prev) => {
             const next = (updater as (prev: ProductType[]) => ProductType[])(prev)
-            return Array.isArray(next) ? next : prev
+            const result = Array.isArray(next) ? next : prev
+            lastKnownList.set(pageSize, result) // an edit made here shows at once when coming back too
+            return result
           })
         } else if (Array.isArray(updater)) {
+          lastKnownList.set(pageSize, updater)
           setData(updater)
         }
       }
@@ -361,6 +409,7 @@ export function useIncrementalProducts(pageSize: number = DEFAULT_PAGE_SIZE): In
     totalCount,
     progress,
     isOfflineFallback,
+    isRefreshing,
     mutate,
   }
 }

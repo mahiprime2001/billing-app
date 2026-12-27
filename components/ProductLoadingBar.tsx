@@ -9,6 +9,8 @@ interface ProductLoadingBarProps {
   error?: Error | null
   onRetry?: () => void
   isOfflineFallback?: boolean
+  // The list on screen is an earlier copy and a fresh one is loading behind it
+  isRefreshing?: boolean
 }
 
 /**
@@ -25,6 +27,7 @@ export function ProductLoadingBar({
   error,
   onRetry,
   isOfflineFallback,
+  isRefreshing,
 }: ProductLoadingBarProps) {
   if (isOfflineFallback) {
     return (
@@ -43,6 +46,14 @@ export function ProductLoadingBar({
             </button>
           )}
         </div>
+      </div>
+    )
+  }
+
+  if (isRefreshing) {
+    return (
+      <div className="w-full mb-2 text-xs text-gray-500" aria-live="polite">
+        Updating products…
       </div>
     )
   }

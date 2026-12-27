@@ -109,6 +109,11 @@ const fetcher = async (url: string) => {
 
 
 
+// Where you were on this page (search, filters, sort, rows shown, scroll), kept while the app is open so
+// coming back to Products puts you back exactly there. Closing the app starts fresh.
+const savedView: Record<string, any> = {};
+const remembered = <T,>(key: string, fallback: T): T => (key in savedView ? (savedView[key] as T) : fallback);
+
 export default function ProductsPage() {
   const router = useRouter();
   // Extend ProductType to include a 'barcodes' array for UI display purposes only
@@ -126,6 +131,7 @@ export default function ProductsPage() {
     loadedPages: productsLoadedPages,
     totalCount: productsTotalCount,
     isOfflineFallback: productsOfflineFallback,
+    isRefreshing: productsRefreshing,
     mutate,
   } = useIncrementalProducts(200);
   const { data: batches = [], error: batchesError, isLoading: batchesLoading, mutate: mutateBatches } = useSWR<Batch[]>(
@@ -212,10 +218,10 @@ export default function ProductsPage() {
   const productTableContentRef = useRef<HTMLTableElement>(null);
   const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
   const [assignedStores, setAssignedStores] = useState<SystemStore[]>([])
-  const [searchTerm, setSearchTerm] = useState("")
+  const [searchTerm, setSearchTerm] = useState(() => remembered("searchTerm", ""))
   // Debounce the search input so the filter pipeline doesn't rerun on every
   // keystroke when there are thousands of products in memory.
-  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState("");
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState(() => remembered("searchTerm", ""));
   useEffect(() => {
     const handle = window.setTimeout(() => setDebouncedSearchTerm(searchTerm), 180);
     return () => window.clearTimeout(handle);
@@ -224,20 +230,20 @@ export default function ProductsPage() {
   // few hundred rows the browser layout pass becomes the bottleneck, so we
   // show the first N matches and let the user click "Show more" to expand.
   const DEFAULT_ROW_CAP = 100;
-  const [renderRowCap, setRenderRowCap] = useState(DEFAULT_ROW_CAP);
+  const [renderRowCap, setRenderRowCap] = useState(() => remembered("renderRowCap", DEFAULT_ROW_CAP));
   // Reset the cap whenever the search / filter changes — a fresh query
   // should always start with the cheap top-N view.
-  const [searchScope, setSearchScope] = useState("all")
-  const [stockFilter, setStockFilter] = useState("all")
+  const [searchScope, setSearchScope] = useState(() => remembered("searchScope", "all"))
+  const [stockFilter, setStockFilter] = useState(() => remembered("stockFilter", "all"))
   // NEW: Advanced filters state
-  const [priceRange, setPriceRange] = useState({ min: "", max: "" });
-  const [batchFilter, setBatchFilter] = useState("all");
-  const [sellingPriceRange, setSellingPriceRange] = useState({ min: "", max: "" });
-  const [dateAddedFilter, setDateAddedFilter] = useState({ from: "", to: "" });
-  const [hsnFilter, setHsnFilter] = useState("all");
-  const [batchAssignmentFilter, setBatchAssignmentFilter] = useState("all");
-  const [taxRange, setTaxRange] = useState({ min: "", max: "" });
-  const [sortBy, setSortBy] = useState("newest");
+  const [priceRange, setPriceRange] = useState(() => remembered("priceRange", { min: "", max: "" }));
+  const [batchFilter, setBatchFilter] = useState(() => remembered("batchFilter", "all"));
+  const [sellingPriceRange, setSellingPriceRange] = useState(() => remembered("sellingPriceRange", { min: "", max: "" }));
+  const [dateAddedFilter, setDateAddedFilter] = useState(() => remembered("dateAddedFilter", { from: "", to: "" }));
+  const [hsnFilter, setHsnFilter] = useState(() => remembered("hsnFilter", "all"));
+  const [batchAssignmentFilter, setBatchAssignmentFilter] = useState(() => remembered("batchAssignmentFilter", "all"));
+  const [taxRange, setTaxRange] = useState(() => remembered("taxRange", { min: "", max: "" }));
+  const [sortBy, setSortBy] = useState(() => remembered("sortBy", "newest"));
   const [draftPriceRange, setDraftPriceRange] = useState({ min: "", max: "" });
   const [draftBatchFilter, setDraftBatchFilter] = useState("all");
   const [draftSellingPriceRange, setDraftSellingPriceRange] = useState({ min: "", max: "" });
@@ -1405,8 +1411,14 @@ const handleDeleteProduct = async (productId: string) => {
 ]);
 
   // Reset the row-render cap whenever filters change so a fresh query
-  // doesn't carry over an expanded view from the previous one.
+  // doesn't carry over an expanded view from the previous one. Not on the first render: coming back to
+  // the page restores the rows you had open.
+  const skipFirstCapResetRef = useRef(true);
   useEffect(() => {
+    if (skipFirstCapResetRef.current) {
+      skipFirstCapResetRef.current = false;
+      return;
+    }
     setRenderRowCap(DEFAULT_ROW_CAP);
   }, [
     debouncedSearchTerm,
@@ -1422,6 +1434,15 @@ const handleDeleteProduct = async (productId: string) => {
     sortBy,
   ]);
 
+  // Remember where you are, for coming back to this page (see savedView above).
+  useEffect(() => {
+    Object.assign(savedView, {
+      searchTerm, searchScope, stockFilter, priceRange, batchFilter, sellingPriceRange, dateAddedFilter,
+      hsnFilter, batchAssignmentFilter, taxRange, sortBy, renderRowCap,
+    });
+  }, [searchTerm, searchScope, stockFilter, priceRange, batchFilter, sellingPriceRange, dateAddedFilter,
+      hsnFilter, batchAssignmentFilter, taxRange, sortBy, renderRowCap]);
+
   // The slice actually rendered into the DOM. Keeping this small is the
   // biggest single perf win on a big catalog because the browser layout
   // pass scales with row count.
@@ -1429,6 +1450,16 @@ const handleDeleteProduct = async (productId: string) => {
     () => filteredProducts.slice(0, renderRowCap),
     [filteredProducts, renderRowCap],
   );
+
+  // Back to the same scroll position once the remembered rows are on screen (once per visit).
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollRestoredRef = useRef(false);
+  useEffect(() => {
+    if (scrollRestoredRef.current || visibleProducts.length === 0) return;
+    scrollRestoredRef.current = true;
+    const top = Number(savedView.scrollTop || 0);
+    if (top > 0) requestAnimationFrame(() => listScrollRef.current?.scrollTo({ top }));
+  }, [visibleProducts.length]);
 
   // Memoized total inventory value calculation (based on selling price)
   const totalSellingValue = useMemo(() => {
@@ -2387,13 +2418,23 @@ const handleDeleteProduct = async (productId: string) => {
               error={productsError}
               onRetry={() => mutate()}
               isOfflineFallback={productsOfflineFallback}
+              isRefreshing={productsRefreshing}
             />
 
             {/* Products Table */}
             <div ref={productTableTopScrollRef} className="overflow-x-auto overflow-y-hidden mb-2">
               <div className="h-px" />
             </div>
-            <div className="overflow-x-hidden max-h-[max(20rem,calc(100vh-340px))] overflow-y-auto relative" ref={scrollableDivRef}>
+            <div
+              className="overflow-x-hidden max-h-[max(20rem,calc(100vh-340px))] overflow-y-auto relative"
+              ref={(node) => {
+                (scrollableDivRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
+                listScrollRef.current = node;
+              }}
+              onScroll={(e) => {
+                savedView.scrollTop = e.currentTarget.scrollTop;
+              }}
+            >
               <table ref={productTableContentRef} className="w-full">
                 <thead className="sticky top-0 bg-muted/40 z-10">
                   <tr className="border-b">
