@@ -175,6 +175,8 @@ const enrichOrdersWithValue = async (orderList: TransferOrder[]): Promise<Transf
   }))
 }
 
+const ORDERS_PER_PAGE = 30
+
 const getOrderStatus = (order: TransferOrder) => String(order.status || "pending").toLowerCase()
 
 const isPendingOrder = (order: TransferOrder) => {
@@ -317,6 +319,8 @@ export default function OrdersPage() {
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
   const [orderStatusFilter, setOrderStatusFilter] = useState<"all" | "pending" | "completed">("all")
   const [orderSearch, setOrderSearch] = useState("")
+  // Only draw this many order cards at a time -- drawing all ~700 at once is what made the list slow.
+  const [shownOrderCount, setShownOrderCount] = useState(ORDERS_PER_PAGE)
   const [isLoadingOrders, setIsLoadingOrders] = useState(false)
   const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null)
   const [movingOrderId, setMovingOrderId] = useState<string | null>(null)
@@ -526,6 +530,17 @@ export default function OrdersPage() {
     })
     return list
   }, [orders, selectedDate, orderStatusFilter, orderSearch])
+
+  // New filter or store -> start again from the first page of cards.
+  useEffect(() => {
+    setShownOrderCount(ORDERS_PER_PAGE)
+  }, [selectedDate, orderStatusFilter, orderSearch, selectedStoreId])
+
+  const visibleOrders = useMemo(
+    () => filteredOrders.slice(0, shownOrderCount),
+    [filteredOrders, shownOrderCount],
+  )
+  const hiddenOrderCount = Math.max(0, filteredOrders.length - visibleOrders.length)
 
   // Stats
   const stats = useMemo(() => {
@@ -1253,7 +1268,9 @@ export default function OrdersPage() {
                   <h3 className="text-lg font-semibold">
                     {selectedDate ? `Orders on ${selectedDate}` : `All Orders`}
                     <span className="text-sm font-normal text-muted-foreground ml-2">
-                      ({filteredOrders.length})
+                      ({hiddenOrderCount > 0
+                        ? `showing ${visibleOrders.length} of ${filteredOrders.length}`
+                        : filteredOrders.length})
                     </span>
                   </h3>
                 </div>
@@ -1261,7 +1278,8 @@ export default function OrdersPage() {
                 {/* Orders list */}
                 <div className="space-y-3 max-h-[max(20rem,calc(100vh-420px))] overflow-y-auto pr-1">
                   {filteredOrders.length > 0 ? (
-                    filteredOrders.map((order) => {
+                    <>
+                    {visibleOrders.map((order) => {
                       const statusStr = getOrderStatus(order)
                       const isPending = isPendingOrder(order)
                       const isInProgress = statusStr === "in_progress" || statusStr === "in-progress"
@@ -1359,7 +1377,26 @@ export default function OrdersPage() {
                           </div>
                         </div>
                       )
-                    })
+                    })}
+                    {hiddenOrderCount > 0 && (
+                      <div className="flex flex-wrap items-center justify-center gap-2 py-3">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setShownOrderCount((n) => n + ORDERS_PER_PAGE)}
+                        >
+                          Show {Math.min(ORDERS_PER_PAGE, hiddenOrderCount)} more
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setShownOrderCount(filteredOrders.length)}
+                        >
+                          Show all {filteredOrders.length}
+                        </Button>
+                      </div>
+                    )}
+                    </>
                   ) : (
                     <div className="h-64 flex flex-col items-center justify-center text-center border rounded-2xl bg-gray-50/50">
                       <ClipboardList className="h-12 w-12 text-gray-300 mb-3" />
