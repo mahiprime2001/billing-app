@@ -1,7 +1,7 @@
 "use client"
 
 import { API_BASE } from "@/lib/api-base"
-import { fetchWithBackgroundRefresh } from "@/lib/api-cache"
+import { fetchWithBackgroundRefresh, invalidateFreshCache } from "@/lib/api-cache"
 import { useBackgroundPoll } from "@/hooks/useBackgroundPoll"
 import { loadDraft, saveDraft, deleteDraft } from "@/lib/order-drafts"
 import { mergeEditDraft } from "@/lib/order-edit-merge"
@@ -432,7 +432,7 @@ export default function OrdersPage() {
 
     try {
       await fetchWithBackgroundRefresh<any[]>(
-        "/api/orders?storeId=all&limit=1000",
+        ordersListUrl("all"),
         async (r) => {
           const allOrders: TransferOrder[] = (Array.isArray(r.data) ? r.data : []).map((order: any) => ({
             ...order,
@@ -460,9 +460,8 @@ export default function OrdersPage() {
     }
 
     try {
-      const normalizedId = normalizeStoreId(storeId) || storeId
       await fetchWithBackgroundRefresh<any[]>(
-        `/api/orders?storeId=${encodeURIComponent(normalizedId)}&limit=1000`,
+        ordersListUrl(storeId),
         async (r) => {
           const list = Array.isArray(r.data) ? r.data : []
           const normalized: TransferOrder[] = list.map((order: any) => ({
@@ -481,6 +480,25 @@ export default function OrdersPage() {
     } finally {
       if (!isBackground) setIsLoadingOrders(false)
     }
+  }
+
+  // The list URLs this page reads. Kept in one place so a save can mark them old.
+  const ordersListUrl = (storeId: string) =>
+    storeId === "all"
+      ? "/api/orders?storeId=all&limit=1000"
+      : `/api/orders?storeId=${encodeURIComponent(normalizeStoreId(storeId) || storeId)}&limit=1000`
+
+  // After a create / edit / move / delete (or the Refresh button): drop the "fetched in the last 45 s"
+  // copy first, otherwise the reload hands back the list from before the change.
+  const forgetOrdersList = () => {
+    invalidateFreshCache(ordersListUrl("all"))
+    if (selectedStoreId && selectedStoreId !== "all") invalidateFreshCache(ordersListUrl(selectedStoreId))
+  }
+
+  const reloadOrdersAfterChange = async () => {
+    forgetOrdersList()
+    if (selectedStoreId === "all") await fetchAllTransferOrders()
+    else await fetchTransferOrders(selectedStoreId)
   }
 
   const processOrders = (orderList: TransferOrder[]) => {
@@ -607,6 +625,8 @@ export default function OrdersPage() {
         throw new Error(payload?.error || "Failed to delete order")
       }
 
+      // So the next background refresh doesn't bring the deleted order back from the 45 s copy.
+      forgetOrdersList()
       setOrders((prev) => {
         const next = prev.filter((row) => row.id !== order.id)
         processOrders(next)
@@ -659,8 +679,7 @@ export default function OrdersPage() {
       setMoveOrder(null)
       setMoveTargetStoreId("")
 
-      if (selectedStoreId === "all") await fetchAllTransferOrders()
-      else await fetchTransferOrders(selectedStoreId)
+      await reloadOrdersAfterChange()
     } catch (error: any) {
       alert(error?.message || "Unable to move order right now")
     } finally {
@@ -869,8 +888,7 @@ export default function OrdersPage() {
       setEditAvailableProducts([])
       setEditProductSearch("")
 
-      if (selectedStoreId === "all") await fetchAllTransferOrders()
-      else await fetchTransferOrders(selectedStoreId)
+      await reloadOrdersAfterChange()
     } catch (error: any) {
       alert(error?.message || "Unable to save order changes")
     } finally {
@@ -880,8 +898,7 @@ export default function OrdersPage() {
 
   // Refresh orders after a product assignment
   const handleProductAssignment = async (_storeId: string, _products: AssignedProduct[]) => {
-    if (selectedStoreId === "all") await fetchAllTransferOrders()
-    else await fetchTransferOrders(selectedStoreId)
+    await reloadOrdersAfterChange()
   }
 
   const filteredCreateStores = useMemo(() => {
@@ -1190,7 +1207,7 @@ export default function OrdersPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => selectedStoreId === "all" ? fetchAllTransferOrders() : fetchTransferOrders(selectedStoreId)}
+                    onClick={() => reloadOrdersAfterChange()}
                     disabled={isLoadingOrders}
                     className="gap-1"
                   >
