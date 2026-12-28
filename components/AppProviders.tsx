@@ -11,12 +11,19 @@ import { LOGIN_SUCCESS_EVENT } from "@/lib/auth-events";
 import { runInitialSync } from "@/lib/initial-sync";
 import { isRemoteWindow } from "@/lib/remote-window";
 import { useSessionRefresh } from "@/lib/session-refresh";
+import { markSharedProductsOld } from "@/lib/products-store";
 
 // Module-level guard (not a ref) so window.fetch only ever gets patched
 // once, even if this component remounts -- double-patching would stack
 // interceptors and re-send the header/redirect logic multiple times per
 // request.
 let fetchPatched = false;
+
+// Saves that never change products: the login refresh and remote-help signalling (many a second during a
+// session). Any other successful save marks the app's shared products list old (lib/products-store.ts), so
+// the next page showing products downloads it fresh -- an order, a return, a damaged item or a stock change
+// all move stock, and listing every such page by hand would miss one.
+const NOT_PRODUCT_CHANGES = ["/api/auth/", "/api/remote/", "/api/connect/"];
 
 // Guards runInitialSync() so it only fires once per login, whether that's
 // "app restarted while already logged in" or "just logged in this session"
@@ -58,6 +65,12 @@ function installAuthenticatedFetch() {
     }
 
     const response = await originalFetch(input, finalInit);
+
+    const method = (finalInit?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (isBackendRequest && response.ok && method !== "GET" && method !== "HEAD") {
+      const path = url.slice(API_BASE.length);
+      if (!NOT_PRODUCT_CHANGES.some((prefix) => path.startsWith(prefix))) markSharedProductsOld();
+    }
 
     // Only treat a 401 as "session expired" if a token was actually sent --
     // an anonymous 401 (e.g. heartbeat polling before login) is expected,

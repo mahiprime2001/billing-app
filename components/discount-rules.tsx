@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { loadSharedProducts, sharedProducts } from "@/lib/products-store"
 import { API_BASE } from "@/lib/api-base"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -127,9 +128,10 @@ export default function DiscountRules() {
     setLoading(true)
     setError(null)
     try {
-      const [rulesRes, productsRes, storesRes] = await Promise.all([
+      const [rulesRes, catalog, storesRes] = await Promise.all([
         fetch(`${API_BASE}/api/discount-rules?t=${Date.now()}`, { cache: "no-store" }),
-        fetch(`${API_BASE}/api/products`),
+        // the app's shared products list (lib/products-store.ts): no second catalog download
+        loadSharedProducts().catch(() => sharedProducts() ?? []),
         fetch(`${API_BASE}/api/stores`),
       ])
       if (!rulesRes.ok) {
@@ -140,9 +142,9 @@ export default function DiscountRules() {
       setTableMissing(false)
       setRules(toList(await rulesRes.json()) as DiscountRule[])
 
-      if (productsRes.ok) {
+      if (catalog.length > 0) {
         setProducts(
-          toList(await productsRes.json())
+          (catalog as any[])
             .map((p: any) => ({
               id: String(p.id ?? ""),
               name: String(p.name ?? "Unnamed product"),

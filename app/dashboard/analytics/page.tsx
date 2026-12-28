@@ -4,7 +4,8 @@ import { API_BASE } from "@/lib/api-base"
 import { fetchWithBackgroundRefresh, invalidateFreshCache, withResolvers } from "@/lib/api-cache"
 import { fetchAllBillsNext, savedBills, syncBills } from "@/lib/bills-sync"
 import { useBackgroundPoll } from "@/hooks/useBackgroundPoll"
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { loadSharedProducts, markSharedProductsOld, savedProducts, sharedProducts } from "@/lib/products-store"
 import { useRouter } from 'next/navigation'
 import { differenceInCalendarDays, endOfDay, format, startOfDay, subDays } from 'date-fns'
 import { formatDisplayDate, formatDisplayDateTime } from '@/app/utils/formatDate'
@@ -368,35 +369,6 @@ const getEffectiveBillTotal = (bill: Bill): number => {
 // so the caller never mistakes a partial list for the full catalog.
 const SLOW_DATA_EVERY_MS = 10 * 60 * 1000
 let slowLoadedAt = 0
-
-const fetchAllProductPages = async (): Promise<any[]> => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('adminToken') : null
-  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
-  const pageSize = 500
-  const rows: any[] = []
-  let total: number | null = null
-  for (let page = 1; page <= 200; page += 1) {
-    let body: any = null
-    for (let attempt = 0; attempt < 3 && !body; attempt += 1) {
-      try {
-        const response = await fetch(`${API_BASE}/api/products/page?page=${page}&page_size=${pageSize}`, { headers })
-        if (response.ok) body = await response.json()
-        else console.warn(`[analytics] products page ${page} attempt ${attempt + 1}: HTTP ${response.status}`, (await response.text()).slice(0, 300))
-      } catch (error) {
-        console.warn(`[analytics] products page ${page} attempt ${attempt + 1} threw`, error)
-      }
-      if (!body) await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)))
-    }
-    if (!body) throw new Error(`products page ${page} failed`)
-    rows.push(...(Array.isArray(body.data) ? body.data : []))
-    if (typeof body.total === 'number') total = body.total
-    if (!body.hasMore) break
-  }
-  if (total !== null && new Set(rows.map((row) => row?.id)).size < total) {
-    throw new Error(`products incomplete: ${rows.length}/${total}`)
-  }
-  return rows
-}
 
 const normalizeStores = (rawStores: any[]): StoreRecord[] => {
   return rawStores.map((store) => ({
@@ -893,6 +865,19 @@ export default function AnalyticsPage() {
     setAuthChecked(true)
   }, [router])
 
+  // Orders load only after the Orders tab is first opened (see below).
+  const ordersWantedRef = useRef(false)
+  const loadOrders = useCallback(
+    (staleBy: ReturnType<typeof withResolvers>) =>
+      // Same path the Orders page uses, so the shared freshness cache serves whichever page loads second.
+      fetchWithBackgroundRefresh<any>("/api/orders?storeId=all&limit=1000", (r) => {
+        setOrders(Array.isArray(r.data) ? r.data : [])
+        staleBy.set("orders", r.source === "cache")
+        if (r.source !== 'cache') markLoaded('orders')
+      }, () => { staleBy.set("orders", true); markLoaded('orders') }).catch(() => { markLoaded('orders') }),
+    [markLoaded],
+  )
+
   const fetchAllData = useCallback(async (isBackground = false) => {
     if (!isBackground) setLoading(true)
 
@@ -934,23 +919,25 @@ export default function AnalyticsPage() {
           staleBy.set("stores", r.source === "cache")
           if (r.source !== 'cache') markLoaded('stores')
         }, () => { staleBy.set("stores", true); markLoaded('stores') }),
-        // /api/products has been returning a truncated catalog (cost prices for the
-        // missing products count as 0, inflating profit), so read it page by page
-        // and only fall back to the single-shot endpoint if paging fails.
-        slowDue && fetchAllProductPages()
-          .then((all) => {
-            setProducts(normalizeProducts(all))
+        // Products: the app's one shared list (lib/products-store.ts), also used by the Products page, so
+        // coming here from there needs no second download. Read page by page and only kept when complete
+        // (a cut-short catalog counted missing cost prices as 0 and inflated profit).
+        slowDue && (async () => {
+          if (!isBackground) {
+            const held = sharedProducts() ?? (await savedProducts())
+            if (held && held.length > 0) {
+              setProducts(normalizeProducts(held))   // the copy already in the app / on this device, at once
+              markLoaded('products')
+            }
+          }
+          try {
+            setProducts(normalizeProducts(await loadSharedProducts()))
             staleBy.set("products", false)
-            markLoaded('products')
-          })
-          .catch(() =>
-            fetchWithBackgroundRefresh<any>("/api/products", (r) => {
-              setProducts(normalizeProducts(Array.isArray(r.data) ? r.data : []))
-              staleBy.set("products", r.source === "cache")
-              if (r.source !== 'cache') markLoaded('products')
-            }, () => { staleBy.set("products", true); markLoaded('products') }),
-          )
-          .catch(() => { staleBy.set("products", true); markLoaded('products') }),
+          } catch {
+            staleBy.set("products", true)
+          }
+          markLoaded('products')
+        })(),
         fetchWithBackgroundRefresh<any>("/api/returns", (r) => {
           setReturns(normalizeReturns(Array.isArray(r.data) ? r.data : []))
           staleBy.set("returns", r.source === "cache")
@@ -961,22 +948,28 @@ export default function AnalyticsPage() {
           staleBy.set("batches", r.source === "cache")
           if (r.source !== 'cache') markLoaded('batches')
         }, () => { staleBy.set("batches", true); markLoaded('batches') }).catch(() => {}),
-        // Same path the Orders page uses, so the shared freshness cache serves
-        // whichever page loads second. Non-fatal: the other tabs don't need it.
-        slowDue && fetchWithBackgroundRefresh<any>("/api/orders?storeId=all&limit=1000", (r) => {
-          setOrders(Array.isArray(r.data) ? r.data : [])
-          staleBy.set("orders", r.source === "cache")
-          if (r.source !== 'cache') markLoaded('orders')
-        }, () => { staleBy.set("orders", true); markLoaded('orders') }).catch(() => {}),
+        // Transfer orders (~1.5 MB) only once the Orders tab has been opened -- no other tab uses them.
+        slowDue && ordersWantedRef.current && loadOrders(staleBy),
       ])
       setLastUpdated(new Date())
     } catch (error) {
       console.error('Failed to load analytics data', error)
     } finally {
       setLoading(false)
-      setLoaded({ bills: true, stores: true, products: true, returns: true, batches: true, orders: true })
+      setLoaded((prev) => ({
+        bills: true, stores: true, products: true, returns: true, batches: true,
+        orders: prev.orders, // set by loadOrders itself, so the Orders tab keeps its spinner until they arrive
+      }))
     }
-  }, [backendUrl])
+  }, [backendUrl, loadOrders])
+
+  // Opening the Orders tab the first time loads the orders; after that they refresh with everything else.
+  useEffect(() => {
+    if (!authChecked || activeTab !== 'orders' || ordersWantedRef.current) return
+    ordersWantedRef.current = true
+    // only a failure may raise the page's "no connection" note here; clearing it is fetchAllData's job
+    void loadOrders({ set: (_key: string, stale: boolean) => { if (stale) setIsOfflineFallback(true) } })
+  }, [activeTab, authChecked, loadOrders])
 
   useEffect(() => {
     if (authChecked) {
@@ -991,11 +984,11 @@ export default function AnalyticsPage() {
     fetchAllBillsNext()
     ;[
       '/api/stores',
-      '/api/products',
       '/api/returns',
       '/api/batches',
       '/api/orders?storeId=all&limit=1000',
     ].forEach(invalidateFreshCache)
+    markSharedProductsOld()
     return fetchAllData()
   }, [fetchAllData])
 

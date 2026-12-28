@@ -1,6 +1,7 @@
 "use client"
 
 import { API_BASE } from "@/lib/api-base"
+import { loadSharedProducts, sharedProducts } from "@/lib/products-store"
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import DashboardLayout from "@/components/dashboard-layout"
@@ -187,17 +188,17 @@ function StoreAuditView() {
 
     const load = async () => {
       try {
-        const [storeRes, invRes, prodRes] = await Promise.all([
+        const [storeRes, invRes, catalog] = await Promise.all([
           fetch(`${API}/api/stores/${storeId}`),
           fetch(`${API}/api/stores/${storeId}/audit-stock`),
-          fetch(`${API}/api/products`),
+          // the app's shared products list (lib/products-store.ts): no second catalog download
+          loadSharedProducts().catch(() => sharedProducts() ?? []),
         ])
 
         if (!cancelled && storeRes.ok) setStore(await storeRes.json())
 
-        if (prodRes.ok) {
-          const prodData = await prodRes.json()
-          const list: any[] = Array.isArray(prodData) ? prodData : prodData?.data || []
+        if (catalog.length > 0) {
+          const list: any[] = catalog
           const map = new Map<string, any>()
           for (const p of list) {
             for (const b of splitBarcodes(p.barcodes ?? p.barcode)) map.set(b, p)

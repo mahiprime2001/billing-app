@@ -1,6 +1,7 @@
 "use client"
 
 import { API_BASE } from "@/lib/api-base"
+import { loadSharedProducts, sharedProducts } from "@/lib/products-store"
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { formatDisplayDate, formatDisplayDateTime } from '@/app/utils/formatDate'
 import { Button } from '@/components/ui/button'
@@ -336,14 +337,11 @@ export default function ProductAssignmentDialog({ storeId, storeName, trigger, o
         setProducts(availableOnly)
         await applyAutosave(availableOnly)
 
+        // Only to tell "all its stock is already assigned" from "not in the database" on a scan, so the
+        // app's shared products list (lib/products-store.ts) is enough -- no second catalog download.
         try {
-          const allProductsRes = await fetch(`${API}/api/products`)
-          if (allProductsRes.ok) {
-            const allProductsData = await allProductsRes.json()
-            setAllProducts((Array.isArray(allProductsData) ? allProductsData : []).map((p) => normalizeProductStocks(p as AssignedProduct)))
-          } else {
-            setAllProducts([])
-          }
+          const catalog = await loadSharedProducts().catch(() => sharedProducts() ?? [])
+          setAllProducts(catalog.map((p) => normalizeProductStocks(p as unknown as AssignedProduct)))
         } catch {
           setAllProducts([])
         }
