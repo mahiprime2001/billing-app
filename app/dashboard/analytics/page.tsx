@@ -980,8 +980,11 @@ export default function AnalyticsPage() {
 
   // A manual refresh should really refetch. Without this, fetchWithBackgroundRefresh
   // hands back the in-page copy fetched under 45s ago and the button appears to do nothing.
+  // Bumped by the Refresh button so the server-worked numbers (further down) are asked for again too.
+  const [refreshPressedAt, setRefreshPressedAt] = useState(0)
   const refreshNow = useCallback(() => {
     fetchAllBillsNext()
+    setRefreshPressedAt(Date.now())
     ;[
       '/api/stores',
       '/api/returns',
@@ -1947,8 +1950,37 @@ export default function AnalyticsPage() {
     return Array.from(statusMap.entries()).map(([name, value]) => ({ name, value }))
   }, [returnsInPeriod])
 
-  const currentSummary = useMemo(() => summarizeBills(filteredBills), [filteredBills])
-  const previousSummary = useMemo(() => summarizeBills(previousPeriodBills), [previousPeriodBills])
+  // Sales summary, worked out on the server (siri-api /api/analytics/summary/sales, checked number for number
+  // against summarizeBills on the live bills). The answer is saved on this device per date range + store, so it
+  // shows at once next time. The page's own calculation below is only the stand-in when there is no answer for
+  // this range yet (offline, or an older server).
+  const salesSummaryPath = `/api/analytics/summary/sales?from=${encodeURIComponent(rangeFrom)}&to=${encodeURIComponent(rangeTo)}&storeId=${encodeURIComponent(selectedStore)}`
+  const [serverSales, setServerSales] = useState<{ path: string; current: MetricSummary; previous: MetricSummary } | null>(null)
+  const loadServerSales = useCallback(
+    (fresh = false) => {
+      if (fresh) invalidateFreshCache(salesSummaryPath)
+      return fetchWithBackgroundRefresh<any>(salesSummaryPath, (r) => {
+        const body = r.data
+        if (body && body.current && body.previous) {
+          setServerSales({ path: salesSummaryPath, current: body.current, previous: body.previous })
+        }
+      }).catch(() => {})
+    },
+    [salesSummaryPath],
+  )
+  useEffect(() => {
+    if (authChecked) void loadServerSales(refreshPressedAt > 0)
+  }, [authChecked, loadServerSales, refreshPressedAt])
+  useBackgroundPoll(() => loadServerSales(true), 60_000, authChecked)
+  const haveServerSales = serverSales?.path === salesSummaryPath
+  const currentSummary = useMemo(
+    () => (haveServerSales && serverSales ? serverSales.current : summarizeBills(filteredBills)),
+    [haveServerSales, serverSales, filteredBills],
+  )
+  const previousSummary = useMemo(
+    () => (haveServerSales && serverSales ? serverSales.previous : summarizeBills(previousPeriodBills)),
+    [haveServerSales, serverSales, previousPeriodBills],
+  )
   const currentReplacementAmount = useMemo(
     () =>
       filteredBills.reduce((sum, bill) => {
