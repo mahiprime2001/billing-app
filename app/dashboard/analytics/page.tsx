@@ -886,12 +886,15 @@ export default function AnalyticsPage() {
 
   // Orders load only after the Orders tab is first opened (see below).
   const ordersWantedRef = useRef(false)
+  // "No connection" means a request really failed (the error callbacks). The saved copy shown first while the
+  // fresh one loads is not that -- counting it made the note flash on every open, and stay up to a minute after
+  // opening the Orders tab.
   const loadOrders = useCallback(
     (staleBy: ReturnType<typeof withResolvers>) =>
       // Same path the Orders page uses, so the shared freshness cache serves whichever page loads second.
       fetchWithBackgroundRefresh<any>("/api/orders?storeId=all&limit=1000", (r) => {
         setOrders(Array.isArray(r.data) ? r.data : [])
-        staleBy.set("orders", r.source === "cache")
+        if (r.source !== "cache") staleBy.set("orders", false)
         if (r.source !== 'cache') markLoaded('orders')
       }, () => { staleBy.set("orders", true); markLoaded('orders') }).catch(() => { markLoaded('orders') }),
     [markLoaded],
@@ -954,7 +957,7 @@ export default function AnalyticsPage() {
         billsWantedRef.current && loadBills(staleBy, isBackground),
         slowDue && fetchWithBackgroundRefresh<any>("/api/stores", (r) => {
           setStores(normalizeStores(Array.isArray(r.data) ? r.data : []))
-          staleBy.set("stores", r.source === "cache")
+          if (r.source !== "cache") staleBy.set("stores", false)
           if (r.source !== 'cache') markLoaded('stores')
         }, () => { staleBy.set("stores", true); markLoaded('stores') }),
         // Products: the app's one shared list (lib/products-store.ts), also used by the Products page, so
@@ -978,12 +981,12 @@ export default function AnalyticsPage() {
         })(),
         fetchWithBackgroundRefresh<any>("/api/returns", (r) => {
           setReturns(normalizeReturns(Array.isArray(r.data) ? r.data : []))
-          staleBy.set("returns", r.source === "cache")
+          if (r.source !== "cache") staleBy.set("returns", false)
           if (r.source !== 'cache') markLoaded('returns')
         }, () => { staleBy.set("returns", true); markLoaded('returns') }),
         slowDue && fetchWithBackgroundRefresh<any>("/api/batches", (r) => {
           setBatches(normalizeBatches(Array.isArray(r.data) ? r.data : []))
-          staleBy.set("batches", r.source === "cache")
+          if (r.source !== "cache") staleBy.set("batches", false)
           if (r.source !== 'cache') markLoaded('batches')
         }, () => { staleBy.set("batches", true); markLoaded('batches') }).catch(() => {}),
         // Transfer orders (~1.5 MB) only once the Orders tab has been opened -- no other tab uses them.
