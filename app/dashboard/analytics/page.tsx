@@ -1955,7 +1955,10 @@ export default function AnalyticsPage() {
   // shows at once next time. The page's own calculation below is only the stand-in when there is no answer for
   // this range yet (offline, or an older server).
   const salesSummaryPath = `/api/analytics/summary/sales?from=${encodeURIComponent(rangeFrom)}&to=${encodeURIComponent(rangeTo)}&storeId=${encodeURIComponent(selectedStore)}`
-  const [serverSales, setServerSales] = useState<{ path: string; current: MetricSummary; previous: MetricSummary } | null>(null)
+  // replacementAmount / returnsAmount / netRevenue: the second row of overview boxes (server answers them too,
+  // unless its returns list could not be read -- then the page works those three out itself)
+  type ServerSummary = MetricSummary & { replacementAmount?: number; returnsAmount?: number; netRevenue?: number }
+  const [serverSales, setServerSales] = useState<{ path: string; current: ServerSummary; previous: ServerSummary } | null>(null)
   const loadServerSales = useCallback(
     (fresh = false) => {
       if (fresh) invalidateFreshCache(salesSummaryPath)
@@ -1981,30 +1984,35 @@ export default function AnalyticsPage() {
     () => (haveServerSales && serverSales ? serverSales.previous : summarizeBills(previousPeriodBills)),
     [haveServerSales, serverSales, previousPeriodBills],
   )
+  const serverBoxes = haveServerSales && serverSales && typeof serverSales.current.returnsAmount === 'number'
+    && typeof serverSales.previous.returnsAmount === 'number' ? serverSales : null
   const currentReplacementAmount = useMemo(
     () =>
-      filteredBills.reduce((sum, bill) => {
+      serverBoxes ? Number(serverBoxes.current.replacementAmount || 0) : filteredBills.reduce((sum, bill) => {
         if (!bill.isReplacement) return sum
         return sum + getEffectiveBillTotal(bill)
       }, 0),
-    [filteredBills],
+    [serverBoxes, filteredBills],
   )
   const previousReplacementAmount = useMemo(
     () =>
-      previousPeriodBills.reduce((sum, bill) => {
+      serverBoxes ? Number(serverBoxes.previous.replacementAmount || 0) : previousPeriodBills.reduce((sum, bill) => {
         if (!bill.isReplacement) return sum
         return sum + getEffectiveBillTotal(bill)
       }, 0),
-    [previousPeriodBills],
+    [serverBoxes, previousPeriodBills],
   )
   const currentReturnsAmount = useMemo(
-    () => approvedReturnsInPeriod.reduce((sum, item) => sum + item.returnAmount, 0),
-    [approvedReturnsInPeriod],
+    () => serverBoxes ? Number(serverBoxes.current.returnsAmount || 0)
+      : approvedReturnsInPeriod.reduce((sum, item) => sum + item.returnAmount, 0),
+    [serverBoxes, approvedReturnsInPeriod],
   )
   const previousReturnsAmount = useMemo(
-    () => approvedReturnsPreviousPeriod.reduce((sum, item) => sum + item.returnAmount, 0),
-    [approvedReturnsPreviousPeriod],
+    () => serverBoxes ? Number(serverBoxes.previous.returnsAmount || 0)
+      : approvedReturnsPreviousPeriod.reduce((sum, item) => sum + item.returnAmount, 0),
+    [serverBoxes, approvedReturnsPreviousPeriod],
   )
+  // net revenue = revenue - returns, whichever side worked them out
   const currentNetRevenue = useMemo(
     () => currentSummary.revenue - currentReturnsAmount,
     [currentSummary.revenue, currentReturnsAmount],
