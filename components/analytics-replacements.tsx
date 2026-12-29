@@ -96,6 +96,8 @@ export interface AnalyticsReplacementsProps {
   rangeFrom: string
   rangeTo: string
   loading: boolean
+  /** "out of all bills" count when the page has the server's list instead of every bill */
+  totalBillsOverride?: number
 }
 
 const num = (value: unknown): number => {
@@ -213,7 +215,7 @@ function KindBadge({ kind }: { kind: Kind }) {
   )
 }
 
-export default function AnalyticsReplacements({ bills, cancelledBills, stores, selectedStore, rangeFrom, rangeTo, loading }: AnalyticsReplacementsProps) {
+export default function AnalyticsReplacements({ bills, cancelledBills, stores, selectedStore, rangeFrom, rangeTo, loading, totalBillsOverride }: AnalyticsReplacementsProps) {
   const [search, setSearch] = useState('')
   const [kindFilter, setKindFilter] = useState<'all' | Kind>('all')
   const [page, setPage] = useState(0)
@@ -229,7 +231,10 @@ export default function AnalyticsReplacements({ bills, cancelledBills, stores, s
   }
 
   const rows = useMemo(() => allRows.filter((row) => inScope(row.createdAt, row.storeId)), [allRows, rangeFrom, rangeTo, isSingleStore, selectedStore])
-  const totalBills = useMemo(() => everyBillMeta.filter((bill) => inScope(bill.createdAt, bill.storeId)).length, [everyBillMeta, rangeFrom, rangeTo, isSingleStore, selectedStore])
+  const totalBills = useMemo(
+    () => totalBillsOverride ?? everyBillMeta.filter((bill) => inScope(bill.createdAt, bill.storeId)).length,
+    [totalBillsOverride, everyBillMeta, rangeFrom, rangeTo, isSingleStore, selectedStore],
+  )
 
   const totals = useMemo(() => {
     const acc = { cancelled: 0, cancelledAmount: 0, replacements: 0, replacedQty: 0, replacementItems: 0, difference: 0 }

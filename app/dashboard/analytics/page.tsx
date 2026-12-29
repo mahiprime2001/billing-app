@@ -231,6 +231,25 @@ interface ProductStoreStats {
   bills: number
 }
 
+// GET /api/analytics/summary/details (siri-api bill_facts.details): raw sums over the bills of the range + store
+interface ServerDetails {
+  cancelled: { count: number; amount: number; previousAmount: number }
+  daily: DailyStats[]
+  returnsByDay: boolean
+  stores: { storeId: string; storeName?: string; revenue: number; discount: number; bills: number; items: number }[]
+  productStores: {
+    productId: string; storeId: string; productName: string; quantity: number; revenue: number
+    discount: number; lines: number; lastSoldAt?: string
+  }[]
+  productNames: Record<string, string>
+  previousQty: Record<string, number>
+  ninetyQty: Record<string, number>
+  ninetySold: Record<string, string[]>
+  topCustomer: { customerId: string; revenue: number; bills: number } | null
+  replacementBills: number
+  earliest: string | null
+}
+
 interface TrendingProduct {
   productId: string
   productName: string
@@ -878,6 +897,45 @@ export default function AnalyticsPage() {
     [markLoaded],
   )
 
+  // Bills (~24 MB in all) are no longer needed for the page's numbers: the server works them out
+  // (/api/analytics/summary/*). They load only for what still reads single bills -- the Replacements tab and the
+  // Excel export -- or when the server's numbers can't be had (offline with nothing saved, or an older server).
+  const billsWantedRef = useRef(false)
+  const billsHeldRef = useRef<Bill[] | null>(null)
+  const loadBills = useCallback(
+    async (staleBy: { set: (key: string, stale: boolean) => void }, isBackground = false) => {
+      const show = (raw: any[]) => {
+        const normalized = normalizeBills(raw)
+        // Sales metrics use only non-cancelled bills; cancelled bills are
+        // tracked separately so they can be surfaced without inflating revenue.
+        const kept = normalized.filter((bill) => !isCancelledBill(bill))
+        billsHeldRef.current = kept
+        setBills(kept)
+        setCancelledBills(normalized.filter((bill) => isCancelledBill(bill)))
+      }
+      if (!isBackground && !billsHeldRef.current) {
+        const saved = await savedBills()
+        if (saved) show(saved.bills)        // the copy on this device, at once
+      }
+      try {
+        // only what changed since the last ask (lib/bills-sync.ts), not every bill every minute
+        const r = await syncBills()
+        if (r.changed || !billsHeldRef.current) show(r.bills)
+        staleBy.set("bills", false)
+      } catch {
+        staleBy.set("bills", true)          // only a real failure says "no connection"
+      }
+      markLoaded('bills')
+    },
+    [markLoaded],
+  )
+  const wantBills = useCallback(() => {
+    if (billsWantedRef.current) return
+    billsWantedRef.current = true
+    // only a failure may raise the page's "no connection" note here; clearing it is fetchAllData's job
+    void loadBills({ set: (_key: string, stale: boolean) => { if (stale) setIsOfflineFallback(true) } })
+  }, [loadBills])
+
   const fetchAllData = useCallback(async (isBackground = false) => {
     if (!isBackground) setLoading(true)
 
@@ -892,28 +950,8 @@ export default function AnalyticsPage() {
     if (slowDue) slowLoadedAt = Date.now()
     try {
       await Promise.all([
-        // Bills: only what changed since the last ask (lib/bills-sync.ts), not every bill every minute.
-        (async () => {
-          const show = (raw: any[]) => {
-            const normalized = normalizeBills(raw)
-            // Sales metrics use only non-cancelled bills; cancelled bills are
-            // tracked separately so they can be surfaced without inflating revenue.
-            setBills(normalized.filter((bill) => !isCancelledBill(bill)))
-            setCancelledBills(normalized.filter((bill) => isCancelledBill(bill)))
-          }
-          if (!isBackground) {
-            const saved = await savedBills()
-            if (saved) show(saved.bills)        // the copy on this device, at once
-          }
-          try {
-            const r = await syncBills()
-            if (r.changed || !isBackground) show(r.bills)
-            staleBy.set("bills", false)
-          } catch {
-            staleBy.set("bills", true)          // only a real failure says "no connection"
-          }
-          markLoaded('bills')
-        })(),
+        // Bills: only once something has asked for them (see loadBills)
+        billsWantedRef.current && loadBills(staleBy, isBackground),
         slowDue && fetchWithBackgroundRefresh<any>("/api/stores", (r) => {
           setStores(normalizeStores(Array.isArray(r.data) ? r.data : []))
           staleBy.set("stores", r.source === "cache")
@@ -957,11 +995,13 @@ export default function AnalyticsPage() {
     } finally {
       setLoading(false)
       setLoaded((prev) => ({
-        bills: true, stores: true, products: true, returns: true, batches: true,
-        orders: prev.orders, // set by loadOrders itself, so the Orders tab keeps its spinner until they arrive
+        stores: true, products: true, returns: true, batches: true,
+        // set by loadBills / loadOrders themselves, so their tabs keep a spinner until they arrive
+        bills: prev.bills, orders: prev.orders,
       }))
     }
-  }, [backendUrl, loadOrders])
+  }, [backendUrl, loadOrders, loadBills])
+
 
   // Opening the Orders tab the first time loads the orders; after that they refresh with everything else.
   useEffect(() => {
@@ -1038,6 +1078,97 @@ export default function AnalyticsPage() {
     })
   }, [billsByStore, dateWindows])
 
+  // Sales summary, worked out on the server (siri-api /api/analytics/summary/sales, checked number for number
+  // against summarizeBills on the live bills). The answer is saved on this device per date range + store, so it
+  // shows at once next time. The page's own calculation below is only the stand-in when there is no answer for
+  // this range yet (offline, or an older server).
+  const salesSummaryPath = `/api/analytics/summary/sales?from=${encodeURIComponent(rangeFrom)}&to=${encodeURIComponent(rangeTo)}&storeId=${encodeURIComponent(selectedStore)}`
+  // replacementAmount / returnsAmount / netRevenue: the second row of overview boxes (server answers them too,
+  // unless its returns list could not be read -- then the page works those three out itself)
+  type ServerSummary = MetricSummary & { replacementAmount?: number; returnsAmount?: number; netRevenue?: number }
+  const [serverSales, setServerSales] = useState<{ path: string; current: ServerSummary; previous: ServerSummary } | null>(null)
+  const loadServerSales = useCallback(
+    (fresh = false) => {
+      if (fresh) invalidateFreshCache(salesSummaryPath)
+      return fetchWithBackgroundRefresh<any>(salesSummaryPath, (r) => {
+        const body = r.data
+        if (body && body.current && body.previous) {
+          setServerSales({ path: salesSummaryPath, current: body.current, previous: body.previous })
+        } else wantBills()
+      }).catch(() => wantBills())   // no answer and none saved: the page works it out from the bills
+    },
+    [salesSummaryPath, wantBills],
+  )
+  useEffect(() => {
+    if (authChecked) void loadServerSales(refreshPressedAt > 0)
+  }, [authChecked, loadServerSales, refreshPressedAt])
+  useBackgroundPoll(() => loadServerSales(true), 60_000, authChecked)
+  const haveServerSales = serverSales?.path === salesSummaryPath
+  const currentSummary = useMemo(
+    () => (haveServerSales && serverSales ? serverSales.current : summarizeBills(filteredBills)),
+    [haveServerSales, serverSales, filteredBills],
+  )
+  const previousSummary = useMemo(
+    () => (haveServerSales && serverSales ? serverSales.previous : summarizeBills(previousPeriodBills)),
+    [haveServerSales, serverSales, previousPeriodBills],
+  )
+  // Everything else the page used to add up from single bills (daily rows, stores, products per store, the
+  // previous / 90-day quantities, cancelled bills, best customer...), worked out on the server as raw sums:
+  // GET /api/analytics/summary/details (siri-api bill_facts.details). The page joins them with its own
+  // products, stores and batches below. Saved on this device per range + store like the sales summary; the
+  // page's own calculation from the bills stays as the stand-in.
+  const detailsPath = `/api/analytics/summary/details?from=${encodeURIComponent(rangeFrom)}&to=${encodeURIComponent(rangeTo)}&storeId=${encodeURIComponent(selectedStore)}`
+  const [serverDetails, setServerDetails] = useState<{ path: string; body: ServerDetails } | null>(null)
+  const loadServerDetails = useCallback(
+    (fresh = false) => {
+      if (fresh) invalidateFreshCache(detailsPath)
+      return fetchWithBackgroundRefresh<any>(detailsPath, (r) => {
+        const body = r.data
+        if (body && Array.isArray(body.daily) && Array.isArray(body.productStores) && body.cancelled) {
+          setServerDetails({ path: detailsPath, body: body as ServerDetails })
+        } else wantBills()
+      }).catch(() => wantBills())
+    },
+    [detailsPath, wantBills],
+  )
+  useEffect(() => {
+    if (authChecked) void loadServerDetails(refreshPressedAt > 0)
+  }, [authChecked, loadServerDetails, refreshPressedAt])
+  useBackgroundPoll(() => loadServerDetails(true), 60_000, authChecked)
+  const details = serverDetails?.path === detailsPath ? serverDetails.body : null
+  // the numbers on screen are ready once either the server's answer or the bills are here
+  const numbersReady = (haveServerSales && !!details) || loaded.bills
+
+  // The Replacements tab lists single cancelled / replacement bills: the server sends just those (and the bills
+  // they replaced), GET /api/analytics/summary/replacements -- not every bill. Loaded when the tab is open.
+  const replacementsPath = `/api/analytics/summary/replacements?from=${encodeURIComponent(rangeFrom)}&to=${encodeURIComponent(rangeTo)}&storeId=${encodeURIComponent(selectedStore)}`
+  const [serverReplacements, setServerReplacements] = useState<
+    { path: string; bills: any[]; cancelledBills: any[]; totalBills: number } | null
+  >(null)
+  const loadServerReplacements = useCallback(
+    (fresh = false) => {
+      if (fresh) invalidateFreshCache(replacementsPath)
+      return fetchWithBackgroundRefresh<any>(replacementsPath, (r) => {
+        const body = r.data
+        if (body && Array.isArray(body.bills) && Array.isArray(body.cancelledBills) && typeof body.totalBills === 'number') {
+          setServerReplacements({
+            path: replacementsPath,
+            // originals first: the tab looks bills up by id, and a whole bill (later in the list) wins
+            bills: [...(Array.isArray(body.originals) ? body.originals : []), ...body.bills],
+            cancelledBills: body.cancelledBills,
+            totalBills: body.totalBills,
+          })
+        } else wantBills()
+      }).catch(() => wantBills())
+    },
+    [replacementsPath, wantBills],
+  )
+  useEffect(() => {
+    if (authChecked && activeTab === 'replacements') void loadServerReplacements(refreshPressedAt > 0)
+  }, [activeTab, authChecked, loadServerReplacements, refreshPressedAt])
+  useBackgroundPoll(() => { if (activeTab === 'replacements') void loadServerReplacements(true) }, 60_000, authChecked)
+  const replacementsFromServer = serverReplacements?.path === replacementsPath && !loaded.bills ? serverReplacements : null
+
   const cancelledBillsByStore = useMemo(() => {
     return cancelledBills.filter((bill) => selectedStore === 'all' || bill.storeId === selectedStore)
   }, [cancelledBills, selectedStore])
@@ -1057,6 +1188,7 @@ export default function AnalyticsPage() {
   }, [cancelledBillsByStore, dateWindows])
 
   const cancelledSummary = useMemo(() => {
+    if (details) return details.cancelled
     const amount = cancelledBillsInPeriod.reduce((sum, bill) => sum + (bill.total || 0), 0)
     const previousAmount = cancelledBillsPreviousPeriod.reduce((sum, bill) => sum + (bill.total || 0), 0)
     return {
@@ -1064,7 +1196,7 @@ export default function AnalyticsPage() {
       amount,
       previousAmount,
     }
-  }, [cancelledBillsInPeriod, cancelledBillsPreviousPeriod])
+  }, [details, cancelledBillsInPeriod, cancelledBillsPreviousPeriod])
 
   const returnsInPeriod = useMemo(() => {
     return returns.filter((item) => {
@@ -1163,6 +1295,14 @@ export default function AnalyticsPage() {
   }, [products, batchMap])
 
   const dailyStats = useMemo((): DailyStats[] => {
+    if (details) {
+      // the server leaves the returns out only when it could not read them: then they come from the page's list
+      return details.daily.map((row) => {
+        if (details.returnsByDay) return { ...row }
+        const returnsAmount = approvedReturnsByDate.get(row.date) || 0
+        return { ...row, returnsAmount, netRevenue: row.revenue - returnsAmount }
+      })
+    }
     const statsByDate = new Map<string, DailyStats>()
 
     filteredBills.forEach((bill) => {
@@ -1202,7 +1342,7 @@ export default function AnalyticsPage() {
     })
 
     return Array.from(statsByDate.values()).sort((a, b) => a.date.localeCompare(b.date))
-  }, [filteredBills, approvedReturnsByDate])
+  }, [details, filteredBills, approvedReturnsByDate])
 
   // The Revenue tab follows the page filter (date range / store): dailyStats is built from filteredBills.
   // Up to 30 days: the days of the range are shown directly. More than 30 days: a month picker appears,
@@ -1251,6 +1391,22 @@ export default function AnalyticsPage() {
       })
     })
 
+    if (details) {
+      details.stores.forEach((row) => {
+        const stats = storeMap.get(row.storeId) ?? {
+          storeId: row.storeId, storeName: row.storeName || 'Unknown Store', storeAddress: '',
+          revenue: 0, discount: 0, bills: 0, items: 0, avgBill: 0,
+        }
+        stats.revenue += row.revenue
+        stats.discount += row.discount
+        stats.bills += row.bills
+        stats.items += row.items
+        stats.avgBill = stats.bills > 0 ? stats.revenue / stats.bills : 0
+        storeMap.set(row.storeId, stats)
+      })
+      return Array.from(storeMap.values()).sort((a, b) => b.revenue - a.revenue)
+    }
+
     filteredBills.forEach((bill) => {
       if (!bill.storeId) return
 
@@ -1278,12 +1434,44 @@ export default function AnalyticsPage() {
     })
 
     return Array.from(storeMap.values()).sort((a, b) => b.revenue - a.revenue)
-  }, [stores, filteredBills])
+  }, [details, stores, filteredBills])
 
   const currentSalesMap = useMemo(() => {
     const map = new Map<string, ProductSalesStats>()
 
-    filteredBills.forEach((bill) => {
+    if (details) {
+      details.productStores.forEach((row) => {
+        let stats = map.get(row.productId)
+        if (!stats) {
+          const batchInfo = productBatchMap.get(row.productId)
+          stats = {
+            productId: row.productId,
+            productName: details.productNames[row.productId] || row.productName || 'Unknown Product',
+            category: productCategoryMap.get(row.productId) || 'Uncategorized',
+            quantity: 0,
+            revenue: 0,
+            discount: 0,
+            bills: 0,
+            avgSellingPrice: 0,
+            lastSoldAt: row.lastSoldAt,
+            costPrice: productCostMap.get(row.productId) || 0,
+            cogs: 0,
+            profit: 0,
+            profitMargin: null,
+            batchId: batchInfo?.batchId,
+            batchNumber: batchInfo?.batchNumber,
+          }
+          map.set(row.productId, stats)
+        }
+        stats.quantity += row.quantity
+        stats.revenue += row.revenue
+        stats.discount += row.discount
+        stats.bills += row.lines
+        if (row.lastSoldAt && (!stats.lastSoldAt || row.lastSoldAt > stats.lastSoldAt)) stats.lastSoldAt = row.lastSoldAt
+      })
+    }
+
+    if (!details) filteredBills.forEach((bill) => {
       const billDate = parseDate(bill.createdAt || bill.timestamp)
       const billDateIso = billDate ? billDate.toISOString() : undefined
 
@@ -1336,9 +1524,10 @@ export default function AnalyticsPage() {
     })
 
     return map
-  }, [filteredBills, productCategoryMap, productCostMap, productBatchMap])
+  }, [details, filteredBills, productCategoryMap, productCostMap, productBatchMap])
 
   const previousSalesMap = useMemo(() => {
+    if (details) return new Map<string, number>(Object.entries(details.previousQty))
     const map = new Map<string, number>()
 
     previousPeriodBills.forEach((bill) => {
@@ -1349,9 +1538,10 @@ export default function AnalyticsPage() {
     })
 
     return map
-  }, [previousPeriodBills])
+  }, [details, previousPeriodBills])
 
   const ninetyDaySalesMap = useMemo(() => {
+    if (details) return new Map<string, number>(Object.entries(details.ninetyQty))
     const map = new Map<string, number>()
 
     billsLast90Days.forEach((bill) => {
@@ -1362,7 +1552,7 @@ export default function AnalyticsPage() {
     })
 
     return map
-  }, [billsLast90Days])
+  }, [details, billsLast90Days])
 
   const productAnalytics = useMemo((): ProductSalesStats[] => {
     return Array.from(currentSalesMap.values()).sort((a, b) => b.revenue - a.revenue)
@@ -1475,7 +1665,12 @@ export default function AnalyticsPage() {
     const soldByStore = new Map<string, Set<string>>()
     scopedStores.forEach((store) => soldByStore.set(store.id, new Set()))
 
-    bills.forEach((bill) => {
+    if (details) {
+      Object.entries(details.ninetySold).forEach(([storeId, productIds]) => {
+        if (!soldByStore.has(storeId)) soldByStore.set(storeId, new Set())
+        productIds.forEach((pid) => soldByStore.get(storeId)!.add(pid))
+      })
+    } else bills.forEach((bill) => {
       const billDate = parseDate(bill.createdAt || bill.timestamp)
       if (!billDate || billDate < dateWindows.staleNinetyStart || billDate > dateWindows.currentEnd) return
       if (selectedStore !== 'all' && bill.storeId !== selectedStore) return
@@ -1511,7 +1706,7 @@ export default function AnalyticsPage() {
         }
       })
       .sort((a, b) => b.nonSellingCount - a.nonSellingCount)
-  }, [stores, selectedStore, bills, dateWindows, products])
+  }, [details, stores, selectedStore, bills, dateWindows, products])
 
   const inventoryAnalytics = useMemo((): InventoryAnalytics[] => {
     return products
@@ -1560,7 +1755,7 @@ export default function AnalyticsPage() {
   const currentProfitSummary = useMemo(() => {
     // Revenue is the same figure as the Revenue card (sum of bill totals), so
     // profit is always Revenue - COGS. COGS only covers lines tied to a product.
-    const revenue = summarizeBills(filteredBills).revenue
+    const revenue = currentSummary.revenue
     let cogs = 0
     let unpricedProducts = 0
     currentSalesMap.forEach((stats) => {
@@ -1575,7 +1770,7 @@ export default function AnalyticsPage() {
       marginPct: revenue > 0 ? (profit / revenue) * 100 : 0,
       unpricedProducts,
     }
-  }, [currentSalesMap, filteredBills])
+  }, [currentSalesMap, currentSummary.revenue])
 
   // Inventory turnover: how many times stock "turned over" (sold and was
   // replaced) during the selected date range. No historical stock snapshots
@@ -1598,14 +1793,11 @@ export default function AnalyticsPage() {
   }, [currentProfitSummary, inventorySummary, dateWindows])
 
   const previousProfitSummary = useMemo(() => {
-    const revenue = summarizeBills(previousPeriodBills).revenue
+    const revenue = previousSummary.revenue
     let cogs = 0
-    previousPeriodBills.forEach((bill) => {
-      bill.items.forEach((item) => {
-        if (!item.productId) return
-        const cost = productCostMap.get(item.productId) || 0
-        cogs += cost * item.quantity
-      })
+    // previousSalesMap = units per product in the previous period (from the server, or the bills)
+    previousSalesMap.forEach((quantity, productId) => {
+      cogs += (productCostMap.get(productId) || 0) * quantity
     })
     const profit = revenue - cogs
     return {
@@ -1614,10 +1806,26 @@ export default function AnalyticsPage() {
       profit,
       marginPct: revenue > 0 ? (profit / revenue) * 100 : 0,
     }
-  }, [previousPeriodBills, productCostMap])
+  }, [previousSummary.revenue, previousSalesMap, productCostMap])
 
   const productStoreBreakdown = useMemo(() => {
     const map = new Map<string, Map<string, ProductStoreStats>>()
+
+    if (details) {
+      const billStoreName = new Map(details.stores.map((s) => [s.storeId, s.storeName]))
+      details.productStores.forEach((row) => {
+        if (!row.storeId) return
+        if (!map.has(row.productId)) map.set(row.productId, new Map())
+        map.get(row.productId)!.set(row.storeId, {
+          storeId: row.storeId,
+          storeName: storeNameMap.get(row.storeId) || billStoreName.get(row.storeId) || 'Unknown Store',
+          quantity: row.quantity,
+          revenue: row.revenue,
+          bills: row.lines,
+        })
+      })
+      return map
+    }
 
     filteredBills.forEach((bill) => {
       if (!bill.storeId) return
@@ -1649,7 +1857,7 @@ export default function AnalyticsPage() {
     })
 
     return map
-  }, [filteredBills, storeNameMap])
+  }, [details, filteredBills, storeNameMap])
 
   const topReturnedProducts = useMemo(() => {
     interface ReturnedProductRow {
@@ -1700,7 +1908,7 @@ export default function AnalyticsPage() {
 
   const topPerformers = useMemo(() => {
     const customerMap = new Map<string, { customerId: string; revenue: number; bills: number }>()
-    filteredBills.forEach((bill) => {
+    if (!details) filteredBills.forEach((bill) => {
       if (!bill.customerId) return
       if (!customerMap.has(bill.customerId)) {
         customerMap.set(bill.customerId, { customerId: bill.customerId, revenue: 0, bills: 0 })
@@ -1709,7 +1917,7 @@ export default function AnalyticsPage() {
       c.revenue += getEffectiveBillTotal(bill)
       c.bills += 1
     })
-    const bestCustomer =
+    const bestCustomer = details ? details.topCustomer :
       Array.from(customerMap.values()).sort((a, b) => b.revenue - a.revenue)[0] || null
     return {
       bestStore: storeAnalytics[0] || null,
@@ -1717,7 +1925,7 @@ export default function AnalyticsPage() {
       bestDay: [...dailyStats].sort((a, b) => b.revenue - a.revenue)[0] || null,
       bestCustomer,
     }
-  }, [storeAnalytics, productAnalytics, dailyStats, filteredBills])
+  }, [details, storeAnalytics, productAnalytics, dailyStats, filteredBills])
 
   const storeWithLeaderProduct = useMemo(() => {
     interface StoreProduct {
@@ -1728,7 +1936,14 @@ export default function AnalyticsPage() {
     }
     const storeProductMap = new Map<string, Map<string, StoreProduct>>()
 
-    filteredBills.forEach((bill) => {
+    if (details) details.productStores.forEach((row) => {
+      if (!row.storeId) return
+      if (!storeProductMap.has(row.storeId)) storeProductMap.set(row.storeId, new Map())
+      storeProductMap.get(row.storeId)!.set(row.productId, {
+        productId: row.productId, productName: row.productName, quantity: row.quantity, revenue: row.revenue,
+      })
+    })
+    else filteredBills.forEach((bill) => {
       if (!bill.storeId) return
       if (!storeProductMap.has(bill.storeId)) {
         storeProductMap.set(bill.storeId, new Map())
@@ -1762,7 +1977,7 @@ export default function AnalyticsPage() {
         productCount: prods.length,
       }
     })
-  }, [filteredBills, storeAnalytics])
+  }, [details, filteredBills, storeAnalytics])
 
   const lossMakers = useMemo(
     () => productAnalytics.filter((p) => p.profit < 0).sort((a, b) => a.profit - b.profit),
@@ -1950,40 +2165,6 @@ export default function AnalyticsPage() {
     return Array.from(statusMap.entries()).map(([name, value]) => ({ name, value }))
   }, [returnsInPeriod])
 
-  // Sales summary, worked out on the server (siri-api /api/analytics/summary/sales, checked number for number
-  // against summarizeBills on the live bills). The answer is saved on this device per date range + store, so it
-  // shows at once next time. The page's own calculation below is only the stand-in when there is no answer for
-  // this range yet (offline, or an older server).
-  const salesSummaryPath = `/api/analytics/summary/sales?from=${encodeURIComponent(rangeFrom)}&to=${encodeURIComponent(rangeTo)}&storeId=${encodeURIComponent(selectedStore)}`
-  // replacementAmount / returnsAmount / netRevenue: the second row of overview boxes (server answers them too,
-  // unless its returns list could not be read -- then the page works those three out itself)
-  type ServerSummary = MetricSummary & { replacementAmount?: number; returnsAmount?: number; netRevenue?: number }
-  const [serverSales, setServerSales] = useState<{ path: string; current: ServerSummary; previous: ServerSummary } | null>(null)
-  const loadServerSales = useCallback(
-    (fresh = false) => {
-      if (fresh) invalidateFreshCache(salesSummaryPath)
-      return fetchWithBackgroundRefresh<any>(salesSummaryPath, (r) => {
-        const body = r.data
-        if (body && body.current && body.previous) {
-          setServerSales({ path: salesSummaryPath, current: body.current, previous: body.previous })
-        }
-      }).catch(() => {})
-    },
-    [salesSummaryPath],
-  )
-  useEffect(() => {
-    if (authChecked) void loadServerSales(refreshPressedAt > 0)
-  }, [authChecked, loadServerSales, refreshPressedAt])
-  useBackgroundPoll(() => loadServerSales(true), 60_000, authChecked)
-  const haveServerSales = serverSales?.path === salesSummaryPath
-  const currentSummary = useMemo(
-    () => (haveServerSales && serverSales ? serverSales.current : summarizeBills(filteredBills)),
-    [haveServerSales, serverSales, filteredBills],
-  )
-  const previousSummary = useMemo(
-    () => (haveServerSales && serverSales ? serverSales.previous : summarizeBills(previousPeriodBills)),
-    [haveServerSales, serverSales, previousPeriodBills],
-  )
   const serverBoxes = haveServerSales && serverSales && typeof serverSales.current.returnsAmount === 'number'
     && typeof serverSales.previous.returnsAmount === 'number' ? serverSales : null
   const currentReplacementAmount = useMemo(
@@ -2073,7 +2254,7 @@ export default function AnalyticsPage() {
     const items = currentSummary.items
     const cogs = currentProfitSummary.cogs
     const profit = currentProfitSummary.profit
-    const replacementBillsCount = filteredBills.filter((b) => b.isReplacement).length
+    const replacementBillsCount = details ? details.replacementBills : filteredBills.filter((b) => b.isReplacement).length
     const returnsCount = approvedReturnsInPeriod.length
     return {
       itemsPerBill: bills > 0 ? items / bills : 0,
@@ -2092,6 +2273,7 @@ export default function AnalyticsPage() {
     currentReplacementAmount,
     currentReturnsAmount,
     currentNetRevenue,
+    details,
     filteredBills,
     approvedReturnsInPeriod,
   ])
@@ -2125,12 +2307,13 @@ export default function AnalyticsPage() {
       const time = value ? new Date(String(value)).getTime() : Number.NaN
       if (Number.isFinite(time) && time < earliest) earliest = time
     }
+    if (details) consider(details.earliest)   // the server's earliest bill (cancelled too) or return
     bills.forEach((bill) => consider(bill.createdAt || bill.timestamp))
     cancelledBills.forEach((bill) => consider(bill.createdAt || bill.timestamp))
     returns.forEach((item) => consider(item.createdAt))
     orders.forEach((order) => consider(order?.createdAt ?? order?.created_at))
     return Number.isFinite(earliest) ? new Date(earliest) : subDays(new Date(), 365)
-  }, [bills, cancelledBills, returns, orders])
+  }, [details, bills, cancelledBills, returns, orders])
 
   const applyLifetimeRange = useCallback(() => {
     setRangeFrom(format(earliestDataDate, 'yyyy-MM-dd'))
@@ -2235,6 +2418,12 @@ export default function AnalyticsPage() {
   }))
 
   const exportAnalyticsWorkbook = useCallback(async () => {
+    // the export still works from single bills: load them first if this page has not yet
+    if (!billsWantedRef.current) {
+      billsWantedRef.current = true
+      await loadBills({ set: (_key: string, stale: boolean) => { if (stale) setIsOfflineFallback(true) } })
+    }
+    const bills = billsHeldRef.current ?? []
     const timestamp = format(new Date(), 'yyyyMMdd_HHmmss')
     const workbook = XLSX.utils.book_new()
     const rangeLabel = `${format(dateWindows.currentStart, 'dd MMM yyyy')} to ${format(dateWindows.currentEnd, 'dd MMM yyyy')}`
@@ -3063,7 +3252,7 @@ export default function AnalyticsPage() {
     exportStore,
     selectedRangeDays,
     dateWindows,
-    bills,
+    loadBills,
     returns,
     stores,
     products,
@@ -3080,7 +3269,7 @@ export default function AnalyticsPage() {
     )
   }
 
-  const coreReady = loaded.bills && loaded.stores && loaded.products && loaded.returns
+  const coreReady = numbersReady && loaded.stores && loaded.products && loaded.returns
 
   return (
     <DashboardLayout>
@@ -4006,7 +4195,7 @@ export default function AnalyticsPage() {
           <div className="grid gap-4 grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
             <MetricCard
               title="Revenue"
-              loading={!loaded.bills}
+              loading={!numbersReady}
               spark={dailyStats.map((day) => day.revenue)}
               value={formatCurrency(currentSummary.revenue)}
               icon={<DollarSign className="h-4 w-4" />}
@@ -4016,7 +4205,7 @@ export default function AnalyticsPage() {
             />
             <MetricCard
               title="Bills"
-              loading={!loaded.bills}
+              loading={!numbersReady}
               spark={dailyStats.map((day) => day.bills)}
               value={currentSummary.bills.toLocaleString('en-IN')}
               icon={<ShoppingCart className="h-4 w-4" />}
@@ -4026,7 +4215,7 @@ export default function AnalyticsPage() {
             />
             <MetricCard
               title="Items Sold"
-              loading={!loaded.bills}
+              loading={!numbersReady}
               value={currentSummary.items.toLocaleString('en-IN')}
               icon={<Package className="h-4 w-4" />}
               change={itemsChange}
@@ -4035,7 +4224,7 @@ export default function AnalyticsPage() {
             />
             <MetricCard
               title="Customers"
-              loading={!loaded.bills}
+              loading={!numbersReady}
               value={currentSummary.customers.toLocaleString('en-IN')}
               icon={<Users className="h-4 w-4" />}
               change={customerChange}
@@ -4048,7 +4237,7 @@ export default function AnalyticsPage() {
             />
             <MetricCard
               title="Average Bill"
-              loading={!loaded.bills}
+              loading={!numbersReady}
               value={formatCurrency(currentSummary.avgBill)}
               icon={<Calendar className="h-4 w-4" />}
               subtitle={
@@ -4073,7 +4262,7 @@ export default function AnalyticsPage() {
           <div className="grid gap-4 grid-cols-2 md:grid-cols-3">
             <MetricCard
               title="Cost of Goods Sold"
-              loading={!(loaded.bills && loaded.products)}
+              loading={!(numbersReady && loaded.products)}
               invertDelta
               value={formatCurrency(currentProfitSummary.cogs)}
               icon={<Package className="h-4 w-4" />}
@@ -4084,7 +4273,7 @@ export default function AnalyticsPage() {
             />
             <MetricCard
               title="Total Profit"
-              loading={!(loaded.bills && loaded.products)}
+              loading={!(numbersReady && loaded.products)}
               value={formatCurrency(currentProfitSummary.profit)}
               icon={<TrendingUp className="h-4 w-4" />}
               change={profitChange}
@@ -4093,7 +4282,7 @@ export default function AnalyticsPage() {
             />
             <MetricCard
               title="Profit Margin"
-              loading={!(loaded.bills && loaded.products)}
+              loading={!(numbersReady && loaded.products)}
               value={`${currentProfitSummary.marginPct.toFixed(1)}%`}
               icon={<Percent className="h-4 w-4" />}
               change={marginChange}
@@ -4122,7 +4311,7 @@ export default function AnalyticsPage() {
           <div className="grid gap-4 grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
             <MetricCard
               title="Replacement Amount"
-              loading={!loaded.bills}
+              loading={!numbersReady}
               value={formatCurrency(currentReplacementAmount)}
               icon={<RefreshCw className="h-4 w-4" />}
               change={replacementChange}
@@ -4133,7 +4322,7 @@ export default function AnalyticsPage() {
             />
             <MetricCard
               title="Returns Amount"
-              loading={!(loaded.bills && loaded.returns)}
+              loading={!(numbersReady && loaded.returns)}
               invertDelta
               value={formatCurrency(currentReturnsAmount)}
               icon={<TrendingDown className="h-4 w-4" />}
@@ -4146,7 +4335,7 @@ export default function AnalyticsPage() {
             />
             <MetricCard
               title="Net Revenue"
-              loading={!(loaded.bills && loaded.returns)}
+              loading={!(numbersReady && loaded.returns)}
               value={formatCurrency(currentNetRevenue)}
               icon={<DollarSign className="h-4 w-4" />}
               change={netRevenueChange}
@@ -4156,7 +4345,7 @@ export default function AnalyticsPage() {
             />
             <MetricCard
               title="Cancelled Bills"
-              loading={!loaded.bills}
+              loading={!numbersReady}
               invertDelta
               value={formatCurrency(cancelledSummary.amount)}
               icon={<Ban className="h-4 w-4" />}
@@ -4413,11 +4602,11 @@ export default function AnalyticsPage() {
                 <CardContent className="space-y-2 text-sm">
                   <div className="flex justify-between border-b border-slate-100 pb-1.5">
                     <span className="text-muted-foreground">Bills (selected)</span>
-                    <span className="font-medium">{filteredBills.length}</span>
+                    <span className="font-medium">{currentSummary.bills}</span>
                   </div>
                   <div className="flex justify-between border-b border-slate-100 pb-1.5">
                     <span className="text-muted-foreground">Bills (previous)</span>
-                    <span className="font-medium">{previousPeriodBills.length}</span>
+                    <span className="font-medium">{previousSummary.bills}</span>
                   </div>
                   <div className="flex justify-between border-b border-slate-100 pb-1.5">
                     <span className="text-muted-foreground">Cancelled bills (selected)</span>
@@ -4977,7 +5166,7 @@ export default function AnalyticsPage() {
               />
               <MetricCard
                 title="Cost of Goods Sold"
-              loading={!(loaded.bills && loaded.products)}
+              loading={!(numbersReady && loaded.products)}
               invertDelta
                 value={formatCurrency(currentProfitSummary.cogs)}
                 icon={<Package className="h-4 w-4 text-muted-foreground" />}
@@ -4985,14 +5174,14 @@ export default function AnalyticsPage() {
               />
               <MetricCard
                 title="Total Profit"
-              loading={!(loaded.bills && loaded.products)}
+              loading={!(numbersReady && loaded.products)}
                 value={formatCurrency(currentProfitSummary.profit)}
                 icon={<TrendingUp className="h-4 w-4 text-muted-foreground" />}
                 change={profitChange}
               />
               <MetricCard
                 title="Profit Margin"
-              loading={!(loaded.bills && loaded.products)}
+              loading={!(numbersReady && loaded.products)}
                 value={`${currentProfitSummary.marginPct.toFixed(1)}%`}
                 icon={<Percent className="h-4 w-4 text-muted-foreground" />}
                 change={marginChange}
@@ -5395,13 +5584,14 @@ export default function AnalyticsPage() {
 
           <TabsContent value="replacements" className="space-y-4">
             <AnalyticsReplacements
-              bills={bills}
-              cancelledBills={cancelledBills}
+              bills={replacementsFromServer ? replacementsFromServer.bills : bills}
+              cancelledBills={replacementsFromServer ? replacementsFromServer.cancelledBills : cancelledBills}
+              totalBillsOverride={replacementsFromServer?.totalBills}
               stores={stores}
               selectedStore={selectedStore}
               rangeFrom={rangeFrom}
               rangeTo={rangeTo}
-              loading={!loaded.bills || !loaded.stores}
+              loading={!(replacementsFromServer || loaded.bills) || !loaded.stores}
             />
           </TabsContent>
 
