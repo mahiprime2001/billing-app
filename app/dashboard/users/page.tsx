@@ -3,7 +3,7 @@
 import { API_BASE } from "@/lib/api-base"
 import { getLocalUsers } from "@/lib/resilient-client"
 import { useBackgroundPoll } from "@/hooks/useBackgroundPoll"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { formatDisplayDate, formatDisplayDateTime } from "@/app/utils/formatDate"
 import DashboardLayout from "@/components/dashboard-layout"
@@ -71,6 +71,7 @@ export default function UsersPage() {
   const [editingUser, setEditingUser] = useState<AdminUser | null>(null)
   const [showPassword, setShowPassword] = useState(false)
   const [isUsersOfflineFallback, setIsUsersOfflineFallback] = useState(false)
+  const liveUsersRef = useRef(false)
 
   // Form states
   const [formData, setFormData] = useState({
@@ -106,10 +107,13 @@ export default function UsersPage() {
   // only takes effect if it resolves first, and only if nothing's on
   // screen yet, so a background poll re-running loadUsers() doesn't flash
   // the (now-stale-by-comparison) mirror snapshot over live data.
-  if (users.length === 0) {
+  // `users` here is this render's value (often still []), so a mirror read that
+  // finished AFTER the server answer used to paint over it -- wiping passwords,
+  // stores and dates. The ref says whether the server's list is already shown.
+  if (!liveUsersRef.current) {
     getLocalUsers()
       .then((localUsers) => {
-        if (users.length > 0 || localUsers.length === 0) return
+        if (liveUsersRef.current || localUsers.length === 0) return
         setUsers(
           localUsers.map((u) => ({
             id: u.id,
@@ -133,6 +137,7 @@ export default function UsersPage() {
     if (response.ok) {
       const data = await response.json();
 
+      liveUsersRef.current = true;
       setUsers(data);
       setIsUsersOfflineFallback(false);
     } else {
@@ -140,6 +145,8 @@ export default function UsersPage() {
     }
   } catch (error) {
     console.error("[FRONTEND] Error fetching users, trying local mirror:", error);
+    // A failed background poll keeps the full list already on screen.
+    if (liveUsersRef.current) return;
     // The local mirror (lib/resilient-client.ts's pullAllUsers()) only
     // stores id/name/email/role/status -- password/assignedStores/
     // sessionDuration aren't mirrored, so this is a read-only, partial
