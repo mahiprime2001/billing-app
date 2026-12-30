@@ -47,7 +47,7 @@ export default function AuditPage() {
         async (r) => {
           const list = (Array.isArray(r.data) ? r.data : []) as StoreType[]
           setStores(list)
-          setIsOfflineFallback(r.source === "cache")
+          if (r.source !== "cache") setIsOfflineFallback(false)
 
           // Load last-audit + draft state for each store (client-side for now).
           const meta: Record<string, { last: AuditRecord | null; inProgress: boolean }> = {}

@@ -922,6 +922,10 @@ export default function StoresPage() {
   const router = useRouter()
   const [stores, setStores] = useState<StoreType[]>([])
   const [isStoresOfflineFallback, setIsStoresOfflineFallback] = useState(false)
+  // True once the server's store list is on screen. `stores` inside loadData is that render's
+  // value (often still []), so the quick saved-copy paint used it to decide too late and could
+  // paint over the live list.
+  const liveStoresRef = useRef(false)
   const [isLoadingStores, setIsLoadingStores] = useState(true)
   const [billsSummary, setBillsSummary] = useState<{ totalRevenue: number; totalCount: number } | null>(null)
   const [gstRegistrations, setGstRegistrations] = useState<GstRegistration[]>([])
@@ -995,10 +999,10 @@ export default function StoresPage() {
     // only takes effect if it resolves first, and only if nothing's on
     // screen yet, so a background poll's re-run of loadData() doesn't
     // flash the (now-stale-by-comparison) mirror snapshot over live data.
-    if (stores.length === 0) {
+    if (!liveStoresRef.current) {
       getLocalStores()
         .then((localStores) => {
-          if (stores.length > 0 || localStores.length === 0) return
+          if (liveStoresRef.current || localStores.length === 0) return
           const mapped = localStores.map(localStoreToStoreType)
           setStores(assignedStoreId ? mapped.filter((s) => normalizeStoreId(s.id) === assignedStoreId) : mapped)
         })
@@ -1020,6 +1024,7 @@ export default function StoresPage() {
         return { ...store, id: uniqueId } as StoreType;
       });
 
+      liveStoresRef.current = true
       setIsStoresOfflineFallback(false)
       setIsLoadingStores(false)
       if (assignedStoreId) {

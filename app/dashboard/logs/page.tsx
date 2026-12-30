@@ -76,7 +76,7 @@ export default function LogsPage() {
         path,
         (r) => {
           setEvents(Array.isArray(r.data?.events) ? r.data.events : [])
-          setIsOfflineFallback(r.source === "cache")
+          if (r.source !== "cache") setIsOfflineFallback(false)
         },
         () => setIsOfflineFallback(true)
       )

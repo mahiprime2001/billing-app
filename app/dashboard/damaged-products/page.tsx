@@ -81,12 +81,12 @@ export default function DamagedProductsPage() {
       await Promise.all([
         fetchWithBackgroundRefresh<StoreDamageReturnRow[]>(
           "/api/store-damage-returns",
-          (r) => { setRows(Array.isArray(r.data) ? r.data : []); staleBy.set("rows", r.source === "cache") },
+          (r) => { setRows(Array.isArray(r.data) ? r.data : []); if (r.source !== "cache") staleBy.set("rows", false) },
           () => staleBy.set("rows", true)
         ),
         fetchWithBackgroundRefresh<{ id: string; name?: string }[]>(
           "/api/stores",
-          (r) => { setStores(Array.isArray(r.data) ? r.data : []); staleBy.set("stores", r.source === "cache") },
+          (r) => { setStores(Array.isArray(r.data) ? r.data : []); if (r.source !== "cache") staleBy.set("stores", false) },
           () => staleBy.set("stores", true)
         ),
       ])

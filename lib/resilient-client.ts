@@ -5,6 +5,7 @@
 // fetch patch / app/utils/api.ts) -- API_BASE resolves straight to siri-api.
 import { API_BASE } from "./api-base";
 import { getDb, initializeSchema } from "./local-db";
+import { sharedProducts, sharedProductsFresh } from "./products-store";
 
 async function authedFetch(path: string): Promise<Response> {
   const token = typeof window !== "undefined" ? localStorage.getItem("adminToken") : null;
@@ -92,50 +93,100 @@ export async function getLocalProductById(id: string): Promise<LocalProduct | nu
 // instead this writes into the additive `global_stock` column, and uses an
 // upsert (not INSERT OR REPLACE) so it never clobbers the `stock` value the
 // billing pull owns, or vice versa.
+//
+// Kept cheap (it runs at login and every 10 minutes): it reuses the shared
+// products list when a page downloaded it moments ago, and writes only the
+// products whose mirrored fields changed, 100 per statement. It used to
+// rewrite all ~9,000 rows one statement at a time on every pass.
+const MIRROR_FIELDS = ["name", "price", "selling_price", "global_stock", "barcode", "hsn_code_id", "tax"] as const;
+const MIRROR_BATCH = 100;
+
+function mirrorRow(p: any) {
+  return {
+    id: p.id,
+    name: p.name,
+    price: p.price ?? null,
+    selling_price: p.sellingPrice ?? p.selling_price ?? null,
+    global_stock: p.globalStock ?? p.stock ?? 0,
+    barcode: p.barcode ?? null,
+    hsn_code_id: p.hsnCode ?? p.hsn_code_id ?? null,
+    tax: p.tax ?? null,
+  };
+}
+
+// "12", 12 and 12.0 are the same value; null/undefined/"" are all "nothing".
+function sameValue(a: unknown, b: unknown): boolean {
+  const norm = (v: unknown) => {
+    if (v === null || v === undefined || v === "") return "";
+    const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+    return Number.isFinite(n) ? `n:${n}` : `s:${String(v)}`;
+  };
+  return norm(a) === norm(b);
+}
+
+async function downloadProductsForMirror(): Promise<any[]> {
+  // siri-api caps page_size at 1000 server-side -- use its actual max so this
+  // needs as few round trips as possible.
+  const pageSize = 1000;
+  const all: any[] = [];
+  // Safety cap mirrors the pagination caps siri-api itself uses internally.
+  for (let page = 1; page <= 500; page += 1) {
+    const response = await authedFetch(`/api/products/page?page=${page}&page_size=${pageSize}`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    const rows: any[] = Array.isArray(payload?.data) ? payload.data : [];
+    all.push(...rows);
+    if (!payload?.hasMore || rows.length === 0) break;
+  }
+  return all;
+}
+
 export async function pullAllProducts(): Promise<"network" | "cache"> {
   await initializeSchema();
   try {
     const db = await getDb();
-    // siri-api caps page_size at 1000 server-side -- use its actual max so
-    // this needs half as many round trips as 500 would (fewer requests
-    // competing with the Products page's own on-screen incremental loader,
-    // which hits this same endpoint independently).
-    const pageSize = 1000;
-    let page = 1;
+    // A page loaded the whole list moments ago: same rows, no second download.
+    const source: any[] = (sharedProductsFresh() && sharedProducts()) || (await downloadProductsForMirror());
+
+    const existing = await db.select<any[]>(
+      `SELECT id, ${MIRROR_FIELDS.join(", ")} FROM products`
+    );
+    const held = new Map(existing.map((r) => [String(r.id), r]));
+    // One row per id (a list that shifted between pages can repeat one; a repeated id
+    // in a single multi-row upsert is an error in SQLite).
+    const latest = new Map<string, ReturnType<typeof mirrorRow>>();
+    for (const p of source) if (p && p.id) latest.set(String(p.id), mirrorRow(p));
+    const changed = [...latest.values()]
+      .filter((row) => {
+        const old = held.get(String(row.id));
+        return !old || MIRROR_FIELDS.some((f) => !sameValue(old[f], (row as any)[f]));
+      });
+
     const now = new Date().toISOString();
-    // Safety cap mirrors the pagination caps siri-api itself uses internally.
-    while (page <= 500) {
-      const response = await authedFetch(`/api/products/page?page=${page}&page_size=${pageSize}`);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload = await response.json();
-      const rows: any[] = Array.isArray(payload?.data) ? payload.data : [];
-      for (const p of rows) {
-        await db.execute(
-          `INSERT INTO products (id, name, price, selling_price, global_stock, barcode, hsn_code_id, tax, stock, synced_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9)
-           ON CONFLICT(id) DO UPDATE SET
-             name = excluded.name,
-             price = excluded.price,
-             selling_price = excluded.selling_price,
-             global_stock = excluded.global_stock,
-             barcode = excluded.barcode,
-             hsn_code_id = excluded.hsn_code_id,
-             tax = excluded.tax`,
-          [
-            p.id,
-            p.name,
-            p.price ?? null,
-            p.sellingPrice ?? p.selling_price ?? null,
-            p.globalStock ?? p.stock ?? 0,
-            p.barcode ?? null,
-            p.hsnCode ?? p.hsn_code_id ?? null,
-            p.tax ?? null,
-            now,
-          ]
-        );
-      }
-      if (!payload?.hasMore || rows.length === 0) break;
-      page += 1;
+    for (let i = 0; i < changed.length; i += MIRROR_BATCH) {
+      const chunk = changed.slice(i, i + MIRROR_BATCH);
+      const params: unknown[] = [];
+      const values = chunk.map((row) => {
+        const base = params.length;
+        params.push(row.id, row.name, row.price, row.selling_price, row.global_stock,
+          row.barcode, row.hsn_code_id, row.tax, now);
+        const n = (k: number) => `$${base + k}`;
+        return `(${n(1)}, ${n(2)}, ${n(3)}, ${n(4)}, ${n(5)}, ${n(6)}, ${n(7)}, ${n(8)}, 0, ${n(9)})`;
+      });
+      // Upsert, never REPLACE: `stock` belongs to pullProductsForBilling().
+      await db.execute(
+        `INSERT INTO products (id, name, price, selling_price, global_stock, barcode, hsn_code_id, tax, stock, synced_at)
+         VALUES ${values.join(", ")}
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           price = excluded.price,
+           selling_price = excluded.selling_price,
+           global_stock = excluded.global_stock,
+           barcode = excluded.barcode,
+           hsn_code_id = excluded.hsn_code_id,
+           tax = excluded.tax`,
+        params
+      );
     }
     return "network";
   } catch {

@@ -72,7 +72,7 @@ export default function LogsStoreHealth() {
         `/api/client-logs/health?day=${day}`,
         (r) => {
           setDevices(Array.isArray(r.data?.devices) ? r.data.devices : [])
-          setOffline(r.source === "cache")
+          if (r.source !== "cache") setOffline(false)
         },
         () => setOffline(true),
       )

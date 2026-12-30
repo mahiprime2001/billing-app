@@ -165,27 +165,27 @@ export default function AdminReturnsPage() {
       await Promise.all([
         fetchWithBackgroundRefresh<ReturnOrder[]>(
           "/api/return-orders?status=sent_to_admin",
-          (r) => { setOrders(Array.isArray(r.data) ? r.data : []); staleBy.set("orders", r.source === "cache") },
+          (r) => { setOrders(Array.isArray(r.data) ? r.data : []); if (r.source !== "cache") staleBy.set("orders", false) },
           () => staleBy.set("orders", true)
         ),
         fetchWithBackgroundRefresh<ReturnOrder[]>(
           "/api/return-orders",
-          (r) => { setAllOrders(Array.isArray(r.data) ? r.data : []); staleBy.set("allOrders", r.source === "cache") },
+          (r) => { setAllOrders(Array.isArray(r.data) ? r.data : []); if (r.source !== "cache") staleBy.set("allOrders", false) },
           () => staleBy.set("allOrders", true)
         ),
         fetchWithBackgroundRefresh<any[]>(
           "/api/return-holdings?holding_status=with_admin",
-          (r) => { setWithAdmin(Array.isArray(r.data) ? r.data : []); staleBy.set("withAdmin", r.source === "cache") },
+          (r) => { setWithAdmin(Array.isArray(r.data) ? r.data : []); if (r.source !== "cache") staleBy.set("withAdmin", false) },
           () => staleBy.set("withAdmin", true)
         ),
         fetchWithBackgroundRefresh<any[]>(
           "/api/return-holdings?holding_status=sent_out",
-          (r) => { setSentOut(Array.isArray(r.data) ? r.data : []); staleBy.set("sentOut", r.source === "cache") },
+          (r) => { setSentOut(Array.isArray(r.data) ? r.data : []); if (r.source !== "cache") staleBy.set("sentOut", false) },
           () => staleBy.set("sentOut", true)
         ),
         fetchWithBackgroundRefresh<{ id: string; name?: string }[]>(
           "/api/stores",
-          (r) => { setStores(Array.isArray(r.data) ? r.data : []); staleBy.set("stores", r.source === "cache") },
+          (r) => { setStores(Array.isArray(r.data) ? r.data : []); if (r.source !== "cache") staleBy.set("stores", false) },
           () => staleBy.set("stores", true)
         ),
       ])

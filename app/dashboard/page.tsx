@@ -96,12 +96,12 @@ export default function DashboardPage() {
     const calls: Promise<void>[] = [
       fetchWithBackgroundRefresh<BillsSummary>(
         "/api/bills/summary",
-        (r) => { setBillsSummary(r.data); staleBy.set("bills", r.source === "cache") },
+        (r) => { setBillsSummary(r.data); if (r.source !== "cache") staleBy.set("bills", false) },
         () => staleBy.set("bills", true),
       ),
       fetchWithBackgroundRefresh<ProductsSummary>(
         "/api/products/summary",
-        (r) => { setProductsSummary(r.data); staleBy.set("products", r.source === "cache") },
+        (r) => { setProductsSummary(r.data); if (r.source !== "cache") staleBy.set("products", false) },
         () => staleBy.set("products", true),
       ),
       fetchWithBackgroundRefresh<StoreType[]>(
@@ -109,7 +109,7 @@ export default function DashboardPage() {
         (r) => {
           const list = Array.isArray(r.data) ? r.data : []
           setTotalStores(list.filter((s) => s.status === "active").length)
-          staleBy.set("stores", r.source === "cache")
+          if (r.source !== "cache") staleBy.set("stores", false)
         },
         () => staleBy.set("stores", true),
       ),
@@ -119,13 +119,13 @@ export default function DashboardPage() {
           const raw: any = r.data
           const list: Bill[] = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : []
           setRecentBills(list)
-          staleBy.set("recentBills", r.source === "cache")
+          if (r.source !== "cache") staleBy.set("recentBills", false)
         },
         () => staleBy.set("recentBills", true),
       ),
       fetchWithBackgroundRefresh<ProductSale[]>(
         "/api/products/top-sold?limit=5",
-        (r) => { setTopProducts(Array.isArray(r.data) ? r.data : []); staleBy.set("topProducts", r.source === "cache") },
+        (r) => { setTopProducts(Array.isArray(r.data) ? r.data : []); if (r.source !== "cache") staleBy.set("topProducts", false) },
         () => staleBy.set("topProducts", true),
       ),
     ]
@@ -142,7 +142,7 @@ export default function DashboardPage() {
               (u) => u.isActive === true || u.is_active === true || (u.isActive === undefined && u.is_active === undefined),
             )
             setTotalUsers(active.length)
-            staleBy.set("users", r.source === "cache")
+            if (r.source !== "cache") staleBy.set("users", false)
           },
           () => staleBy.set("users", true),
         ),

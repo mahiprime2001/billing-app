@@ -61,7 +61,7 @@ export default function LogsServerErrors() {
         `/api/server-errors?${query}`,
         (r) => {
           setGroups(Array.isArray(r.data?.groups) ? r.data.groups : [])
-          setOffline(r.source === "cache")
+          if (r.source !== "cache") setOffline(false)
         },
         () => setOffline(true),
       )

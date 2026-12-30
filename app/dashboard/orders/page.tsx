@@ -388,7 +388,7 @@ export default function OrdersPage() {
             (s: any) => s.status === "active"
           ) as StoreType[]
           setStores(activeStores)
-          setIsOfflineFallback(r.source === "cache")
+          if (r.source !== "cache") setIsOfflineFallback(false)
         },
         () => setIsOfflineFallback(true)
       )
@@ -438,7 +438,7 @@ export default function OrdersPage() {
             ...order,
             createdAt: order.createdAt || order.created_at,
           }))
-          setIsOfflineFallback(r.source === "cache")
+          if (r.source !== "cache") setIsOfflineFallback(false)
           const enriched = await enrichOrdersWithValue(allOrders)
           processOrders(enriched)
         },
@@ -469,7 +469,7 @@ export default function OrdersPage() {
             storeId,
             createdAt: order.createdAt || order.created_at,
           }))
-          setIsOfflineFallback(r.source === "cache")
+          if (r.source !== "cache") setIsOfflineFallback(false)
           const enriched = await enrichOrdersWithValue(normalized)
           processOrders(enriched)
         },
